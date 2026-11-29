@@ -40,7 +40,7 @@ from brief_fixtures import (
     tool_result,
     write_transcript,
 )
-from harness_fixtures import add_worktree, git
+from harness_fixtures import REAL, add_worktree, git
 
 # h17 §4b: a harness test; CI runs it in the `harness` job, not the product legs.
 pytestmark = pytest.mark.harness
@@ -1313,3 +1313,34 @@ def test_local_only_the_briefed_worktree_counts(
     write(trees["A"], LOCAL, RULE)
     args = run_as("reviewer", trees["B"], "none")
     assert RULE not in parse_block(ok(repo, home, *args)).body
+
+
+# ---------------------------------------------------------------- two refusals agents keep hitting
+#
+# lessons.md, entry "night" of 2026-11-29: amends in a compound or piped line,
+# and foreground waits, one an `until ! pgrep -f` that matches itself. The block
+# names the one amend form .claude/hooks/guard_push.py accepts, and how to wait.
+
+
+@pytest.mark.parametrize("persona", PERSONAS)
+def test_the_block_names_the_amend_form_the_guard_accepts(
+    repo: Path, home: Path, persona: str
+) -> None:
+    body = collapsed(parse_block(ok(repo, home, *args_for(persona, repo))).body)
+    forms = [f for f in re.findall(r"`([^`]*)`", body) if "--amend" in f]
+    assert len(forms) == 1, f"the block names {len(forms)} amend forms: {forms}"
+    command = forms[0].replace("<absolute path>", str(repo))
+    assert "<" not in command, f"a placeholder other than <absolute path>: {forms[0]}"
+    guard = load_path(REAL / ".claude" / "hooks" / "guard_push.py", f"amend_guard_{persona}")
+    assert guard.unpushed_amend(command, None), f"the guard refuses {command!r}"
+    assert not guard.unpushed_amend(f"{command} | tail -3", None)
+
+
+@pytest.mark.parametrize("persona", PERSONAS)
+def test_the_block_says_a_wait_is_on_a_pid_never_pgrep(
+    repo: Path, home: Path, persona: str
+) -> None:
+    body = collapsed(parse_block(ok(repo, home, *args_for(persona, repo))).body)
+    assert "run_in_background" in body
+    assert "PID" in body
+    assert "never `pgrep -f`" in body
