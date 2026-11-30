@@ -643,6 +643,20 @@ def test_7_a_quotation_in_an_absorbed_queued_prompt_is_found(repo: Path, home: P
     assert '"yes to stage 1" (2026-10-04T06:00:00.000Z)' in output
 
 
+def test_7_words_said_twice_are_quoted_with_the_later_time(repo: Path, home: Path) -> None:
+    earlier, later = "2026-10-03T21:00:00.000Z", "2026-10-04T07:30:00.000Z"
+    with_turns(
+        repo,
+        home,
+        human("1-2 yes", earlier),
+        human("Something else.", STAMP),
+        human("1-2 yes", later),
+    )
+    output = ok(repo, home, *args_for("tester", repo), "--ola", "1-2 yes")
+    assert '"1-2 yes" (2026-10-04T07:30:00.000Z)' in output
+    assert earlier not in output
+
+
 def test_7_no_session_id_is_refused(repo: Path, home: Path) -> None:
     result = run_brief(repo, home, *args_for("tester", repo), "--ola", "Go ahead", session=None)
     assert result.returncode == 2

@@ -309,7 +309,7 @@ def _ola(quotations: Sequence[str]) -> list[str]:
     out = ["Ola, verbatim, checked against this session's transcript:"]
     for given in quotations:
         text = " ".join(given.split())
-        stamp = next((when for when, _, said in turns if text in said), None)
+        stamp = next((when for when, _, said in reversed(turns) if text in said), None)
         if stamp is None:
             raise BriefError(
                 f"--ola {text!r} is not in any human turn of this session's transcript"
