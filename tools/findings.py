@@ -177,11 +177,16 @@ def parser() -> argparse.ArgumentParser:
     return p
 
 
-def main(argv: list[str] | None = None) -> int:
+def searches_log() -> Path:
+    """The search log, beside the store of the repository holding tools/, whatever the worktree."""
     import questions
 
+    return questions.store_of(ROOT).with_name(SEARCHES)
+
+
+def main(argv: list[str] | None = None) -> int:
     try:
-        searches = questions.store_of(ROOT).with_name(SEARCHES)
+        searches = searches_log()
         ledger = Path(os.environ.get("FINDINGS_LEDGER", LEDGER))
         lines = command(parser().parse_args(argv), ledger, searches, datetime.now(UTC))
     except RefusedError as error:

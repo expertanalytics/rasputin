@@ -380,7 +380,7 @@ def _brief(argv: list[str] | None) -> str:
         if not any(_inside(path, p) for p in prefixes):
             raise BriefError(f"--area {path} is outside the write limit")
     store, running = _running(worktree)
-    unsearched = findings.unsearched(store.with_name(findings.SEARCHES), datetime.now(UTC))
+    unsearched = findings.unsearched(findings.searches_log(), datetime.now(UTC))
     if (persona == "architect" or args.probe) and unsearched:
         raise BriefError(unsearched)
     declared = args.area or prefixes

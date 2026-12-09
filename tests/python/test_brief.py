@@ -760,6 +760,8 @@ def frozen_brief(
     monkeypatch.setenv("HOME", str(home))
     brief = load_path(repo / BRIEF, "h16_brief_frozen")
     monkeypatch.setattr(brief, "datetime", _Frozen)
+    # `import findings` may bind another checkout's copy; the search log is the fixture's.
+    monkeypatch.setattr(brief.findings, "ROOT", repo)
 
     def note_for(worktree: Path) -> str:
         try:
@@ -1263,6 +1265,20 @@ def test_findings_other_briefs_need_no_search(repo: Path, home: Path) -> None:
 
 def test_findings_a_recent_search_lets_a_design_brief_through(repo: Path, home: Path) -> None:
     ok(repo, home, *args_for("architect", repo))
+
+
+def test_findings_a_worktree_in_another_repository_reads_the_main_search_log(
+    repo: Path, home: Path, tmp_path: Path
+) -> None:
+    """`findings.py search` logs beside the store of the repository holding tools/."""
+    other = tmp_path.resolve() / "other"
+    other.mkdir()
+    for step in (("init", "-q", "-b", "master"), ("commit", "-q", "--allow-empty", "-m", "root")):
+        git(other, "-c", "user.email=t@example.invalid", "-c", "user.name=T", *step)
+    args = ["architect", "--worktree", str(other), "--beside", "none"]
+    ok(repo, home, *args)
+    (repo / ".git" / "findings-searches.jsonl").unlink()
+    refused(repo, home, *args, says="tools/findings.py search")
 
 
 # ---------------------------------------------------------------- the worktree's own rule
