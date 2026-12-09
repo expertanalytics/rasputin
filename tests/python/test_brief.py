@@ -760,6 +760,8 @@ def frozen_brief(
     monkeypatch.setenv("HOME", str(home))
     brief = load_path(repo / BRIEF, "h16_brief_frozen")
     monkeypatch.setattr(brief, "datetime", _Frozen)
+    # `import findings` may bind another checkout's copy; the search log is the fixture's.
+    monkeypatch.setattr(brief.findings, "ROOT", repo)
 
     def note_for(worktree: Path) -> str:
         try:
