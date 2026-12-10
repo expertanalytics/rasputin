@@ -181,16 +181,16 @@ def _area(worktree: str, declared: list[str], limit: list[str]) -> set[str]:
         else changed  # fmt: skip
 
 
-def _running(worktree: Path) -> tuple[Path, list[dict[str, str | list[str]]]]:
-    """`areas.json` in the git common dir, and its entries for live writers elsewhere:
-    the note file and the worktree still there."""
+def _running(worktree: Path, mine: bool = False) -> tuple[Path, list[dict[str, str | list[str]]]]:
+    """`areas.json` in the git common dir, and its entries for live writers elsewhere
+    (`mine`: in `worktree` too): the note file and the worktree still there."""
     store = Path(_git(worktree, "rev-parse", "--path-format=absolute", "--git-common-dir")
                  or worktree) / "areas.json"  # fmt: skip
     try:
         entries = json.loads(store.read_text())
     except (OSError, ValueError):
         entries = []
-    return store, [e for e in entries if e["worktree"] != str(worktree)
+    return store, [e for e in entries if (mine or e["worktree"] != str(worktree))
                    and Path(e["note"]).is_file() and Path(e["worktree"]).is_dir()]  # fmt: skip
 
 
@@ -393,7 +393,11 @@ def _brief(argv: list[str] | None) -> str:
     if WRITES[persona]:
         _overlap(mine, running)
     limit = ", ".join(limits) or "nothing"
-    quiet = [str(e["worktree"]) for e in running if e.get("timed") == "untimed"]
+    # each --beside @perf's own store: a target in another repository keeps its own
+    perfs = [_checkout(place) for name, _, place in (b.partition(":") for b in args.beside)
+             if name == "perf" and place]  # fmt: skip
+    theirs = [e for p in perfs for e in _running(p, mine=True)[1]]
+    quiet = [str(e["worktree"]) for e in [*running, *theirs] if e.get("timed") == "untimed"]
     body = [fixed, _concurrency(persona, worktree, args.beside, args.no_build, args.untimed,
                                 [str(e["worktree"]) for e in running], quiet),
             f"Write limit: {limit}, and your note file.", *_local(worktree), *parts]  # fmt: skip
