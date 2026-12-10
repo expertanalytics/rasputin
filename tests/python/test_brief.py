@@ -508,6 +508,24 @@ def test_stage_a_running_perf_counts_as_timed_until_marked(
     refused(repo, home, *beside_perf, says="nothing runs beside a timing run (@perf)")
 
 
+@pytest.mark.parametrize("mark", ["untimed", "timed"])
+def test_stage_a_target_in_another_repository_reads_the_perfs_mark(
+    repo: Path, home: Path, trees: dict[str, Path], tmp_path: Path, mark: str
+) -> None:
+    """2026-12-10: the @perf's entry is in its own repository's areas.json, not
+    the target's; an untimed mark lets the brief through, a timed one refuses."""
+    other = tmp_path.resolve() / "other"
+    other.mkdir()
+    for step in (("init", "-q", "-b", "master"), ("commit", "-q", "--allow-empty", "-m", "root")):
+        git(other, "-c", "user.email=t@example.invalid", "-c", "user.name=T", *step)
+    ok(repo, home, *run_as("perf", trees["B"], "none", extra=(f"--{mark}",) * (mark == "untimed")))
+    args = ["architect", "--worktree", str(other), "--beside", f"perf:{trees['B']}"]
+    if mark == "timed":
+        refused(repo, home, *args, says="nothing runs beside a timing run (@perf)")
+    else:
+        assert f"@perf (writer, untimed run, in {trees['B']})" in concurrency(ok(repo, home, *args))
+
+
 def test_stage_untimed_is_claimed_only_by_perfs_own_brief(
     repo: Path, home: Path, trees: dict[str, Path]
 ) -> None:
