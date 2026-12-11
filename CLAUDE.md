@@ -39,7 +39,6 @@ ctest --test-dir build
 mypy && ruff check . && ruff format --check .
 python3 tools/check_code_history.py   # the commit hook skips this one
 ```
-C++ builds with `-Wall -Wextra -Wpedantic -Werror`: any warning
-fails. CI
+C++ builds with `-Wall -Wextra -Wpedantic -Werror`. CI
 (`.github/workflows/main.yaml`) is authoritative: nothing is merge-ready
 until `gh pr checks <pr>` is green.

@@ -42,13 +42,12 @@ mistakes give wrong numbers without a crash, and the land-surface physics.
 (`tools/brief.py --lane fast`) writes the test and the fix on one branch,
 CI runs, and it merges; no increment file, `@reviewer` or retrospective. CI
 refuses a full-lane path without an increment file (`tools/check_lane.py`
-lists the paths). After three red CI runs, stop and ask Ola through
-`tools/questions.py`.
+lists the paths). After three red CI runs, stop and ask Ola.
 
 ## Acceptance
 
 A diff touching `include/terrain/refinement/`, `include/terrain/mesh/` or
-what drives them needs `@perf`'s acceptance run (`perf.md` §1).
+what drives them needs `@perf`'s acceptance run.
 
 Over 700 counted lines: the increment file orders its PRs, each with
 acceptance criteria for that part alone; the parts are evaluated

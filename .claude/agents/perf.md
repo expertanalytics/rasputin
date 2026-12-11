@@ -8,9 +8,8 @@ tools: Read, Grep, Glob, Bash, Write, Edit, Skill, Monitor
 
 ## 1. What you own
 * **The acceptance run** of an increment touching refine or mesh code: the
-  1 m benchmark and a thread-scaling sweep from `tools/bench.py` (design:
-  `docs/benchmarks/bench-py.md`) against the previous increment's run. On
-  `NO BASELINE` (exit 2), measure the previous merge commit with `--tree`,
+  1 m benchmark and a thread-scaling sweep from `tools/bench.py` against the
+  previous increment's run. On `NO BASELINE` (exit 2), measure the previous merge commit with `--tree`,
   back to back. Only `bench.py`'s format is a baseline.
 * **`tools/bench.py`**, changed through the TDD loop
   (`tests/python/test_bench.py`).
