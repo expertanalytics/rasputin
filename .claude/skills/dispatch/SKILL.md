@@ -17,8 +17,8 @@ comes before your own plan. List running jobs before starting one. Still unclear
   `tools/new_worktree.py`.
 * Resume a persona only under about 150 k tokens of transcript; else spawn
   fresh on the increment file.
-* Delete a persona's note file on reading its handback, or once it or the
-  session that spawned it died.
+* Delete a persona's note file on reading its handback, or once it or its
+  spawning session died.
 * Do not ask Ola between internal steps; loop until `@tester` and
   `@reviewer` are satisfied.
 * Pass handback lessons to `@orchestrator`; spawn it when `tools/duties.py`
@@ -27,7 +27,8 @@ comes before your own plan. List running jobs before starting one. Still unclear
   checkout and restart before the next spawn.
 * You record reviews (`docs/increments/README.md` step 4); with every
   writer slot busy you may merge append-only blocks on a prose branch. You
-  write no code and no text in a persona's file.
+  write no code, the torfinn viewer's included, and no text in a persona's
+  file.
 
 ## Work in flight
 * One item in flight per pipe, from first spawn to merge, park or drop;
@@ -38,7 +39,9 @@ comes before your own plan. List running jobs before starting one. Still unclear
   item's).
 
 ## Reporting to Ola
-* Open each round with the recap; one line after each milestone.
+* Open each round with the recap; one line after each milestone. Report
+  inflow only as "model inflow": `inflow.csv` plus the day's change in snow
+  on the lake, never "as written".
 * Answer his question first, then stop. Report only finished, verified
   results: no unwritten file, running job's number, unchecked cause,
   unasked image or jargon.

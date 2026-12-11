@@ -30,7 +30,7 @@ never saw its history.
   anything surprising is so; a comment says why a line is as it is.
 * No increment or design labels, review names, deciders, commit hashes or
   past behaviour: a decision is written as its reason, and a chosen value
-  says it was chosen (`tools/check_code_history.py` checks the labels).
+  says it was chosen.
 * At most one design-file pointer per module docstring, one line
   (`` `<path>.md`, *<heading>* ``), where a derivation is too long to repeat;
   an outside bug link only beside its workaround, with the reason.

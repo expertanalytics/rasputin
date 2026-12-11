@@ -24,7 +24,7 @@ recursive walks.
 * Oracles use the producer's predicate, never its records.
 
 ## 4. Prior art
-Start from the literature (`docs/increments/README.md`, step 1): Garland and
+Start from the literature: Garland and
 Heckbert 1995 (greedy insertion), Chew and Ruppert (Delaunay refinement),
 Üngör (off-centres).
 

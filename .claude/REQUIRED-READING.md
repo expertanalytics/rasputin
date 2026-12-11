@@ -38,7 +38,7 @@ Run `python3 tools/rebuild_core.py` before any `pytest` meant to measure
 C++: `pytest` does not rebuild the extension. Run `ctest` only after a
 `cmake --build` that exited 0: a failed target keeps its old binary.
 
-## Before you publish: the approval boundary, and the assessment
+## Before you publish: the approval boundary
 
 **The working tree is yours, the remote is Ola's.** Edits, spawns, builds,
 tests, gates and commits need no fresh yes, as far as the instruction
@@ -49,8 +49,8 @@ need one each time (skills: `publishing`; while he is away, `away-mode`).
 A fast-lane branch for origin needs no yes or grant: the guard checks
 lane and CI.
 Before any push, the branch's writer re-reads
-`python3 tools/check_citations.py`'s at-risk list **as quotations**:
-resolving a line number is not resolving the quotation.
+`python3 tools/check_citations.py`'s at-risk list **as quotations**,
+not only line numbers.
 
 ## The harness
 
@@ -64,5 +64,5 @@ tripwires, not the boundary. Never work around a refusal.
 ## Data, scratch and temp folders are not a channel
 
 `../rasputin_data`, `../rasputin_scratch`, `/tmp` and `tmp/` are never
-committed and never a channel: work passes only through the spawn prompt,
+committed: work passes only through the spawn prompt,
 the handback, the note file and tracked files.

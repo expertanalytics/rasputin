@@ -19,8 +19,8 @@ Components testable without the whole kernel; no hidden global state; each
 heavy dependency named; nothing blocks an event loop.
 
 ## 4. Prior art
-You own the increment file's **Prior art: legacy and literature** section,
-written before the design (`docs/increments/README.md`, step 1).
+You own the increment file's **Prior art** section, written first
+(`docs/increments/README.md`, step 1).
 
 ## 5. Design figures
 * **Constants:** each absolute constant states the scale it assumes and the
