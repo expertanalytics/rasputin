@@ -1456,20 +1456,21 @@ What reduce_ring returned: the reduced ring, open, a status, and the counts.
 
     m.def(
         "reduce_ring",
-        [](const py::object& ring, double tolerance, const py::object& keep) {
+        [](const py::object& ring, double tolerance, const py::object& keep, double clearance) {
             const std::vector<Point2> points = xy_points(ring, "reduce_ring: ring");
             const std::vector<Point2> kept = xy_points(keep, "reduce_ring: keep");
             const py::gil_scoped_release unlocked;
             return terrain::vector_simplify::reduce_ring<terrain::pred::DefaultKernel>(
-                points, tolerance, kept);
+                points, tolerance, kept, clearance);
         },
-        py::arg("ring"), py::arg("tolerance"), py::arg("keep"), R"doc(
-Reduce an open counter-clockwise ring to a tolerance, keeping its area and the
-keep-points inside (area-preserving segment collapse, exact crossing tests).
+        py::arg("ring"), py::arg("tolerance"), py::arg("keep"), py::arg("clearance") = 0.0, R"doc(
+Reduce an open counter-clockwise ring to a tolerance, keeping its area and
+every keep-point on its side (area-preserving segment collapse, exact crossing
+tests); with clearance > 0 no keep-point ends nearer than it to a new edge.
 
 ring is (N, 2) and keep (K, 2), float64-convertible; any other shape is a
-ValueError. Tolerance 0 only drops exactly collinear vertices. A refused input
-comes back as a status. Releases the GIL.
+ValueError. Tolerance 0 only drops exactly collinear vertices. A refused input,
+or a negative or non-finite clearance, comes back as a status. Releases the GIL.
 )doc");
 
     using terrain::vector_simplify::BorderCounts;

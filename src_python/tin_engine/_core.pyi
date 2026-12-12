@@ -750,9 +750,12 @@ class ReduceOutcome:
     @property
     def rejected_tolerance(self) -> int: ...
 
-def reduce_ring(ring: npt.ArrayLike, tolerance: float, keep: npt.ArrayLike) -> ReduceOutcome:
+def reduce_ring(
+    ring: npt.ArrayLike, tolerance: float, keep: npt.ArrayLike, clearance: float = 0.0
+) -> ReduceOutcome:
     """Reduce an open counter-clockwise ``(N, 2)`` ring to ``tolerance``, keeping
-    its area and the ``(K, 2)`` keep-points inside. Releases the GIL."""
+    its area and every ``(K, 2)`` keep-point on its side, none nearer than
+    ``clearance`` to a new edge. Releases the GIL."""
 
 class BorderStatus(Enum):
     """Why :func:`simplify_borders` refused, or ``Ok``."""
