@@ -504,6 +504,51 @@ const Point2 kInLoop{9.5, -0.2};      // in the second collapse's loop, below th
 const Point2 kRightOfX10{10.0005, 5}; // 0.5 mm right of the collapse edge E-D
 const Point2 kLeftOfX10{9.9995, 5};   // 0.5 mm left of it
 
+// 500 keep-points up and right of the ring (x 30-54, y 30-49, one per bucket,
+// none in a box a collapse queries; the origin stays kFar). With two
+// keep-points KeepGrid::any scans every point, as its box has more buckets
+// than there are points; with these, the grid answers every query.
+Ring padded(Ring keep) {
+    for (int i = 0; i < 500; ++i)
+        keep.push_back(Point2{30.0 + static_cast<double>(i % 25), 30.0 + static_cast<double>(i / 25)});
+    return keep;
+}
+
+// KeepGrid's origin: the componentwise minimum of the fine ring and the keep-points.
+Point2 keep_origin(const Ring& ring, const Ring& keep) {
+    Point2 o = ring[0];
+    for (const Ring* r : {&ring, &keep})
+        for (const Point2& q : *r)
+            o = Point2{std::min(o.x, q.x), std::min(o.y, q.y)};
+    return o;
+}
+
+// An upper bound on the buckets (side the tolerance) of any collapse's query
+// box: the loop A..E lies in the fine ring's box grown by the tolerance (E is
+// within it of the fine ring), and the query grows that by eps. When this is
+// at most the number of keep-points, KeepGrid::any never falls back to the scan.
+double query_buckets(const Ring& ring, const Ring& keep, double tolerance, double eps) {
+    const Point2 o = keep_origin(ring, keep);
+    Point2 lo = ring[0], hi = ring[0];
+    for (const Point2& q : ring) {
+        lo = Point2{std::min(lo.x, q.x), std::min(lo.y, q.y)};
+        hi = Point2{std::max(hi.x, q.x), std::max(hi.y, q.y)};
+    }
+    const double g = tolerance + eps;
+    const auto span = [&](double a, double b, double origin) {
+        return std::floor((b + g - origin) / tolerance) - std::floor((a - g - origin) / tolerance) + 1.0;
+    };
+    return span(lo.x, hi.x, o.x) * span(lo.y, hi.y, o.y);
+}
+
+// Test 2b's keep-points with the padding, the origin and the grid path checked.
+Ring index_keep(const Point2& p) {
+    const Ring keep = padded(Ring{kFar, p});
+    REQUIRE(keep_origin(kIndex, keep) == kFar);
+    REQUIRE(query_buckets(kIndex, keep, 1.0, 1e-3) <= static_cast<double>(keep.size()));
+    return keep;
+}
+
 bool is_fine_vertex(const Point2& p, const Ring& fine) {
     return std::find(fine.begin(), fine.end(), p) != fine.end();
 }
@@ -621,7 +666,7 @@ TEST_CASE("219 test 2a: the keep grid equals the scan on the staircase and on fi
 TEST_CASE("219 test 2b: a keep-point in the loop below the box of A..D refuses the collapse",
           "[vector_simplify][area_collapse][219][index]") {
     // M3: a query box from A, B, C, D only misses bucket row 4.
-    const Ring keep{kFar, kInLoop};
+    const Ring keep = index_keep(kInLoop);
     CHECK(reduce(kIndex, 1.0, {}).ring.size() == 5);
     for (const double eps : {0.0, 1e-3}) {
         INFO("eps " << eps);
@@ -637,7 +682,7 @@ TEST_CASE("219 test 2b: a keep-point 0.5 mm off the collapse edge x = 10, on eit
     // the ungrown box. M4 (eps ignored): (9.9995, 5) gives 5 vertices.
     for (const Point2& p : {kRightOfX10, kLeftOfX10}) {
         INFO("p (" << p.x << ", " << p.y << ")");
-        const Ring keep{kFar, p};
+        const Ring keep = index_keep(p);
         const ReduceOutcome off = reduce_eps(kIndex, 1.0, keep, 0.0);
         CHECK(off.ring.size() == 5);
         CHECK(same_bits(off.ring, scan(kIndex, 1.0, keep, 0.0).ring));
@@ -652,7 +697,7 @@ TEST_CASE("219 test 2b: the six-vertex result's edges by kind and every keep-poi
     const Ring all{kFar, kInLoop, kRightOfX10, kLeftOfX10};
     for (const Point2& p : {kInLoop, kRightOfX10, kLeftOfX10}) {
         INFO("p (" << p.x << ", " << p.y << ")");
-        const ReduceOutcome out = reduce_eps(kIndex, 1.0, Ring{kFar, p}, 1e-3);
+        const ReduceOutcome out = reduce_eps(kIndex, 1.0, index_keep(p), 1e-3);
         REQUIRE(out.status == ReduceStatus::Ok);
         REQUIRE(out.ring.size() == 6);
         // (2, 0), (10, 0), (10, 10), (-10, 10), (-10, 0.5) and E = (1.5714, 0.6429).
@@ -698,7 +743,8 @@ TEST_CASE("219: the index fixture at 90 km from the origin gives the same vertex
     const std::array<std::tuple<Point2, std::size_t, std::size_t>, 3> cases{
         {{kInLoop, 6, 6}, {kRightOfX10, 5, 6}, {kLeftOfX10, 5, 6}}};
     for (const auto& [p, at0, at1] : cases) {
-        const Ring keep = moved(Ring{kFar, p});
+        const Ring keep = moved(padded(Ring{kFar, p}));
+        REQUIRE(query_buckets(ring, keep, 1.0, 1e-3) <= static_cast<double>(keep.size()));
         CHECK(reduce_eps(ring, 1.0, keep, 0.0).ring.size() == at0);
         const ReduceOutcome out = reduce_eps(ring, 1.0, keep, 1e-3);
         CHECK(out.ring.size() == at1);
@@ -714,7 +760,9 @@ TEST_CASE("219: a keep-point 90 km from the ring leaves the keep grid equal to t
     // stated bound (1e5 m); the result is still the scan's, vertex for vertex.
     for (const Point2& p : {kInLoop, kRightOfX10, kLeftOfX10}) {
         INFO("p (" << p.x << ", " << p.y << ")");
-        const Ring keep{kFar, p, Point2{90000.0, 90000.0}};
+        Ring keep = padded(Ring{kFar, p});
+        keep.push_back(Point2{90000.0, 90000.0});
+        REQUIRE(query_buckets(kIndex, keep, 1.0, 1e-3) <= static_cast<double>(keep.size()));
         for (const double eps : {0.0, 1e-3}) {
             const ReduceOutcome out = reduce_eps(kIndex, 1.0, keep, eps);
             CHECK(out.ring.size() == (eps > 0.0 || p == kInLoop ? 6U : 5U));
