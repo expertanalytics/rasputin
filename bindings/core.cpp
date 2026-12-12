@@ -1466,7 +1466,8 @@ What reduce_ring returned: the reduced ring, open, a status, and the counts.
         py::arg("ring"), py::arg("tolerance"), py::arg("keep"), py::arg("clearance") = 0.0, R"doc(
 Reduce an open counter-clockwise ring to a tolerance, keeping its area and
 every keep-point on its side (area-preserving segment collapse, exact crossing
-tests); with clearance > 0 no keep-point ends nearer than it to a new edge.
+tests); with clearance > 0 no keep-point ends nearer than it to a collapse edge
+(A-E or E-D; merged edges get no clearance).
 
 ring is (N, 2) and keep (K, 2), float64-convertible; any other shape is a
 ValueError. Tolerance 0 only drops exactly collinear vertices. A refused input,

@@ -4214,7 +4214,7 @@ def catchment(
         typer.Option(
             "--current",
             help="The catchment's current outline (one polygon, any CRS): the outline becomes "
-            "that of its DEM nodes that drain to the lake, reduced so that no DEM node changes "
+            "that of its DEM nodes that drain to the seed, reduced so that no DEM node changes "
             "side or lies within 1 mm of it.",
         ),
     ] = None,

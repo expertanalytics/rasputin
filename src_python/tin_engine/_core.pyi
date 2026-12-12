@@ -755,7 +755,8 @@ def reduce_ring(
 ) -> ReduceOutcome:
     """Reduce an open counter-clockwise ``(N, 2)`` ring to ``tolerance``, keeping
     its area and every ``(K, 2)`` keep-point on its side, none nearer than
-    ``clearance`` to a new edge. Releases the GIL."""
+    ``clearance`` to a collapse edge (A-E or E-D; merged edges get no
+    clearance). Releases the GIL."""
 
 class BorderStatus(Enum):
     """Why :func:`simplify_borders` refused, or ``Ok``."""

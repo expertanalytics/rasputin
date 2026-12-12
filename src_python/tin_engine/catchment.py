@@ -670,11 +670,11 @@ def _exact_loop(
     cells: int,
 ) -> tuple[npt.NDArray[np.float64], int, int]:
     """Reduce `fine_ring` to `tolerance` keeping the nodes of `keep_band(mask,
-    cells)` on their side and `CLEARANCE_M` off every new edge; then every
+    cells)` on their side and `CLEARANCE_M` off every collapse edge; then every
     node of `xy` (row-major as `mask`) on the wrong side or nearer than that
     becomes a keep-point too, and the reduction reruns from the fine ring
     until none is. It ends: each pass adds a node, and with every node kept
-    the fine ring itself, at least half a cell's diagonal from every node,
+    the fine ring itself, at least cell/(2*sqrt(2)) from every node,
     is an answer. Returns the ring, the passes and the keep-points used."""
     keep = keep_band(mask, cells).ravel()
     want = mask.ravel()
