@@ -138,7 +138,8 @@ or its `simplify(ratio=...)` callers: mesh decimation, not a catchment or its ou
 3. **Fixture G, Python** (`tests/python/test_divide.py`): `node_set` 3,397 nodes; `_node_exact` band 3: 26
    vertices, 1 pass; band 0: 4 passes, 26 wrong after one.
 4. **Off unless asked for** (`tests/python/test_cli_catchment_current.py`): the command on G inside a 10-node
-   frame at 0 m (a float32 GeoTIFF the test writes with the core's `encode_geotiff`), lake box E 195-1,005, N −5-45, tolerance 20 m: 14
+   frame at 0 m (a float32 GeoTIFF the test writes with tin_engine.io.geotiff_write's encode_geotiff, on tifffile),
+   lake box E 195-1,005, N −5-45, tolerance 20 m: 14
    vertices holding 3,419 nodes (22 A, 28 outside draining in), the record's nine keys exactly today's, the ring
    equal to `reduce_ring` on the command's fine ring with the seed keep-point and no clearance.
 5. **`node_set` on hand-made arrays** (`flow_to` east, seed the last node of row 0): 1 × 6, C = 1-5, M = 0-5:
