@@ -7,7 +7,8 @@
 // A-E-D encloses the area A-B-C-D did, so the ring's area is kept up to
 // rounding. A collapse is made only if every fine vertex it stands for stays
 // within the tolerance of the new edges, E within it of the fine ring, the
-// ring stays simple (exact kernel) and every keep-point stays inside.
+// ring stays simple (exact kernel), no keep-point changes side and, with a
+// clearance, none lies nearer than it to a new edge A-E or E-D.
 //
 // Locality: every collapse reads four vertices, their fine ranges and a grid
 // query; the heap is global and the loop serial, ordered by (deviation, id),
@@ -119,6 +120,57 @@ private:
     std::unordered_map<std::uint64_t, std::vector<std::size_t>> cells_;
 };
 
+// Keep-points by bucket of a uniform grid (side the tolerance, origin the
+// componentwise minimum of the fine ring and the keep-points), so a collapse
+// tests only the points in the buckets its box meets.
+class KeepGrid {
+public:
+    KeepGrid(std::span<const Point2> keep, std::span<const Point2> fine, double side)
+        : keep_{keep}, side_{side}, origin_{fine[0]} {
+        for (const Point2& q : fine)
+            origin_ = Point2{std::min(origin_.x, q.x), std::min(origin_.y, q.y)};
+        for (const Point2& q : keep)
+            origin_ = Point2{std::min(origin_.x, q.x), std::min(origin_.y, q.y)};
+        for (std::size_t i = 0; i < keep.size(); ++i)
+            cells_[key(cell(keep[i].x, origin_.x), cell(keep[i].y, origin_.y))].push_back(i);
+    }
+
+    // True when `f` holds for a keep-point in the buckets of [lo, hi].
+    template <typename F>
+    [[nodiscard]] bool any(const Point2& lo, const Point2& hi, F&& f) const {
+        const auto x0 = cell(lo.x, origin_.x), x1 = cell(hi.x, origin_.x);
+        const auto y0 = cell(lo.y, origin_.y), y1 = cell(hi.y, origin_.y);
+        // A box of more buckets than points (long merged edges) scans the points.
+        if (static_cast<double>(x1 - x0 + 1) * static_cast<double>(y1 - y0 + 1)
+            > static_cast<double>(keep_.size()))
+            return std::any_of(keep_.begin(), keep_.end(), f);
+        for (auto ix = x0; ix <= x1; ++ix)
+            for (auto iy = y0; iy <= y1; ++iy)
+                if (const auto it = cells_.find(key(ix, iy)); it != cells_.end())
+                    for (const std::size_t i : it->second)
+                        if (f(keep_[i]))
+                            return true;
+        return false;
+    }
+
+private:
+    // Clamped (NaN high), so the conversion is defined; a clamped bucket only
+    // shares points with its neighbours, never loses one.
+    [[nodiscard]] std::int64_t cell(double v, double o) const {
+        const double q = std::floor((v - o) / side_);
+        constexpr double limit = 1e15;
+        return static_cast<std::int64_t>(q < limit ? (q > -limit ? q : -limit) : limit);
+    }
+    [[nodiscard]] static std::uint64_t key(std::int64_t ix, std::int64_t iy) {
+        return (static_cast<std::uint64_t>(ix) << 32) ^ static_cast<std::uint64_t>(iy & 0xffffffff);
+    }
+
+    std::span<const Point2> keep_;
+    double side_;
+    Point2 origin_;
+    std::unordered_map<std::uint64_t, std::vector<std::size_t>> cells_;
+};
+
 struct Candidate {
     Point2 e;
     std::size_t split; // fine vertices [0, split) of the range go to A-E, the rest to E-D
@@ -154,10 +206,10 @@ struct Candidate {
 
 template <pred::GeometryKernel K>
 [[nodiscard]] ReduceOutcome reduce_ring(std::span<const Point2> fine, double tolerance,
-                                        std::span<const Point2> keep) {
+                                        std::span<const Point2> keep, double clearance = 0.0) {
     using pred::Orientation;
     ReduceOutcome out;
-    if (!std::isfinite(tolerance) || tolerance < 0.0) {
+    if (!std::isfinite(tolerance) || tolerance < 0.0 || !std::isfinite(clearance) || clearance < 0.0) {
         out.status = ReduceStatus::InvalidTolerance;
         return out;
     }
@@ -220,6 +272,7 @@ template <pred::GeometryKernel K>
     detail::EdgeGrid grid{std::max(tolerance, perimeter / static_cast<double>(n)), low};
     for (std::size_t u = 0; u < m0; ++u)
         grid.insert(u, ring.p[u], ring.p[ring.next[u]]);
+    const detail::KeepGrid keep_grid{keep, fine, tolerance};
 
     // 2.-4. Candidates: E on line A-B or on line C-D (ties to A-B), or the foot
     // of B-C's midpoint when both are parallel to A-D.
@@ -292,10 +345,17 @@ template <pred::GeometryKernel K>
             ++out.counts.rejected_crossing;
             continue;
         }
-        // Keep-points: winding zero round A-B-C-D-E-A, and on neither new edge.
+        // Keep-points: winding zero round A-B-C-D-E-A, on neither new edge and
+        // not nearer than the clearance to one; only those in the loop's box,
+        // grown by the clearance, can fail.
         const std::array<Point2, 5> loop{A, ring.p[b], ring.p[c], D, E};
-        bool lost = false;
-        for (const Point2& k : keep) {
+        Point2 lo = A, hi = A;
+        for (const Point2& q : loop) {
+            lo = Point2{std::min(lo.x, q.x), std::min(lo.y, q.y)};
+            hi = Point2{std::max(hi.x, q.x), std::max(hi.y, q.y)};
+        }
+        const Point2 grow{clearance, clearance};
+        const bool lost = keep_grid.any(lo - grow, hi + grow, [&](const Point2& k) {
             int winding = 0;
             for (std::size_t i = 0; i < 5; ++i) {
                 const Point2& p = loop[i];
@@ -305,10 +365,13 @@ template <pred::GeometryKernel K>
                 winding -= p.y > k.y && q.y <= k.y && o == Orientation::Clockwise;
             }
             const Segment2 at{k, k};
-            lost = lost || winding != 0
+            return winding != 0
+                   || (clearance > 0.0
+                       && (detail::segment_distance(k, A, E) < clearance
+                           || detail::segment_distance(k, E, D) < clearance))
                    || noding::classify<K>(at, ae) != noding::SegmentRelation::Disjoint
                    || noding::classify<K>(at, ed) != noding::SegmentRelation::Disjoint;
-        }
+        });
         if (lost) {
             ++out.counts.rejected_seed;
             continue;

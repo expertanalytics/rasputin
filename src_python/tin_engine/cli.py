@@ -4209,6 +4209,15 @@ def catchment(
             help="How much river above the gauge is burnt into the DEM. Default 1000.",
         ),
     ] = None,
+    current: Annotated[
+        Path | None,
+        typer.Option(
+            "--current",
+            help="The catchment's current outline (one polygon, any CRS): the outline becomes "
+            "that of its DEM nodes that drain to the seed, reduced so that no DEM node changes "
+            "side or lies within 1 mm of it.",
+        ),
+    ] = None,
     cache: CACHE = None,
     threads: THREADS = None,
     memory_budget: MEMORY_BUDGET = None,
@@ -4235,6 +4244,8 @@ def catchment(
         raise typer.BadParameter(
             "cannot be combined with --lakes: a lake is already the seed", param_hint="--rivers"
         )
+    if rivers is not None and current is not None:
+        raise typer.BadParameter("cannot be combined with --rivers", param_hint="--current")
     if outline_tolerance is not None and not (
         math.isfinite(outline_tolerance) and outline_tolerance >= 0.0
     ):
@@ -4248,6 +4259,7 @@ def catchment(
         raise typer.BadParameter(str(exc), param_hint="--lakes") from exc
     res = cli_kit.cli_resources(threads, memory_budget)
     repository = _dem_repository(dem, cache, res, z_unit)
+    outline = None if current is None else _current_outline(current, repository)
     try:
         placement: tuple[Placement, str | None] | None = None
         if rivers is not None:
@@ -4264,6 +4276,7 @@ def catchment(
                 lakes=None if found is None else found[0],
                 lakes_crs=None if found is None else found[1],
                 outline_tolerance=outline_tolerance,
+                current=outline,
             )
         result = delineate(request, repository, res)
     except NotCached as exc:
@@ -4327,8 +4340,26 @@ def catchment(
         err=True,
     )
     properties = {"seed": list(seed), "seed_crs": seed_crs, **_outline_properties(result), **extra}
+    properties |= result.node_exact or {}
     target.write_bytes(catchment_geojson(reduced, result.crs, properties))
     typer.echo(f"{target}")
+
+
+def _current_outline(path: Path, repository: DemRepository) -> Polygon:
+    """The one polygon of `path`, moved into the DEM's CRS."""
+    try:
+        read = read_source(path, None, None, lambda _: None)
+    except (FeatureError, OSError) as exc:
+        raise typer.BadParameter(str(exc), param_hint="--current") from exc
+    found = [g for _, g, _ in read.rows if g is not None and g.geom_type == "Polygon"]
+    if len(found) != 1:
+        raise typer.BadParameter(f"holds {len(found)} polygons, not one", param_hint="--current")
+    dem_crs = repository.footprints()[0].meta.crs
+    polygon = shapely.force_2d(found[0])
+    if not same_crs(read.crs, dem_crs):
+        polygon = shapely.transform(polygon, reprojector(read.crs, dem_crs))
+    assert isinstance(polygon, Polygon)
+    return polygon
 
 
 def _outline_properties(result: Catchment) -> dict[str, object]:

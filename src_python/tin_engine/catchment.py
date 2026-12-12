@@ -7,7 +7,10 @@ DEM's CRS, plans and assembles a window of tiles round them
 the catchment lies clearly inside it or is cut by the data's edge or NoData,
 and traces the outline of the in-nodes, holes filled and other pieces
 dropped. The fine outline is then reduced to the request's tolerance by
-`_core.reduce_ring`, keeping its area.
+`_core.reduce_ring`, keeping its area. Given a current outline, the
+outline is instead that of the nodes inside it that drain to the seed
+(`divide.node_set`), reduced so that no DEM node of the window changes side
+or lies within `CLEARANCE_M` of it (:func:`_node_exact`).
 
 With a river reach, the pour point is the gauge's placed node on the burnt
 reach (`burn.py`). Stage A floods from it in each window, burnt afresh, and
@@ -49,6 +52,7 @@ from tin_engine.catchment_core import (
     upstream,
 )
 from tin_engine.crs import crs_label, parse_crs, reprojector, same_crs, single_crs
+from tin_engine.divide import band_cells, keep_band, node_set
 from tin_engine.gauge import Reach
 from tin_engine.geodesy import LocalFrame, area_m2, mean_cell_area
 from tin_engine.io.models import Bounds, DemTile, RasterMeta, TileFootprint
@@ -67,6 +71,9 @@ from tin_engine.sensitivity import Sensitivity, assess
 #: Metres round the seed's bounds, and round the catchment's when the window
 #: grows; doubled at each growth step.
 WINDOW_MARGIN_M = 2000
+#: Metres no DEM node may come nearer to a node-exact outline: far above a
+#: double's spacing in a frame of up to 1e5 m, far below a cell. Chosen.
+CLEARANCE_M = 1e-3
 _SIDES = ("north", "west", "south", "east")
 
 
@@ -105,11 +112,16 @@ class CatchmentRequest(BaseModel):
     #: The gauge's mapped reach, in `seed_crs`, moved into the DEM's CRS:
     #: the pour point is the burnt chain's placed node.
     reach: Reach | None = None
+    #: The current outline, in the DEM's CRS: the outline becomes that of its
+    #: nodes that drain to the seed, every DEM node kept on its side.
+    current: Polygon | None = None
 
     @model_validator(mode="after")
     def _lakes_have_a_crs(self) -> Self:
         if self.lakes is not None and self.lakes_crs is None:
             raise ValueError("lakes need their CRS")
+        if self.current is not None and self.reach is not None:
+            raise ValueError("a current outline applies to a lake or a point seed, not a river")
         if self.lakes is not None and self.reach is not None:
             raise ValueError(
                 "a river reach and lakes cannot be combined: a lake is already the seed"
@@ -193,6 +205,8 @@ class Catchment:
     tolerance: float
     reduce_seconds: float
     gauge: GaugeResult | None = None
+    #: With a current outline, the node-exact outline's record fields.
+    node_exact: dict[str, bool | int | float] | None = None
 
 
 #: A flood of one assembled window: its outcome, and what the caller keeps.
@@ -242,16 +256,18 @@ def delineate(
     mx, my = base = LocalFrame.at(dem_crs, (x, y)).units(WINDOW_MARGIN_M)
     point = (float(x), float(y))
 
-    def flood(tile: DemTile) -> tuple[UpstreamOutcome, Mask]:
+    def flood(tile: DemTile) -> tuple[UpstreamOutcome, tuple[Mask, DemTile]]:
         seed = _seed_mask(tile.meta, lake, point)
-        return upstream(tile, seed), seed
+        return upstream(tile, seed), (seed, tile)
 
     bounds = Bounds(x_min=x0 - mx, y_min=y0 - my, x_max=x1 + mx, y_max=y1 + my)
-    m, out, seed, windows = _grow(
+    m, out, (seed, tile), windows = _grow(
         footprints, repository, bounds, flood, burnt=False, budget=budget, base=base
     )
     fine = _outline(dem_crs, lake, point, out, m, seed, tuple(windows))
-    return _reduced(fine, dem_crs, request.outline_tolerance)
+    if request.current is None:
+        return _reduced(fine, dem_crs, request.outline_tolerance)
+    return _divided(fine, dem_crs, request, tile, seed)
 
 
 def _grow[T](
@@ -574,6 +590,112 @@ def _reduced(fine: Catchment, dem_crs: str, tolerance: float | None) -> Catchmen
         tolerance=tolerance,
         reduce_seconds=time.perf_counter() - t0,
     )
+
+
+def _divided(
+    fine: Catchment, dem_crs: str, request: CatchmentRequest, tile: DemTile, seed: Mask
+) -> Catchment:
+    """The outline of the nodes inside `request.current` that drain to the
+    seed (`divide.node_set`), reduced by :func:`_node_exact` in metres (a
+    `LocalFrame` when the DEM is in degrees), with the record's fields."""
+    assert request.current is not None
+    m = fine.meta
+    x0, y0, x1, y1 = fine.fine.bounds
+    frame = LocalFrame.at(dem_crs, ((x0 + x1) / 2, (y0 + y1) / 2))
+    t = request.outline_tolerance
+    tolerance = 2.0 * frame.cell_m(m) if t is None else t
+    r, c = np.indices((m.rows, m.cols))
+    xy = frame.forward(np.column_stack([v.ravel() for v in m.node_xy(r, c)]))
+    current = shapely.transform(request.current, frame.forward)
+    inside = shapely.contains_xy(current, xy[:, 0], xy[:, 1]).reshape(m.rows, m.cols)
+    flow = np.asarray(accumulate(tile).flow_to).reshape(m.rows, m.cols)
+    s = node_set(inside, np.asarray(fine.mask, dtype=bool), seed.astype(bool), flow)
+    t0 = time.perf_counter()
+    lattice = max(trace(s.mask), key=len)
+    ring = frame.forward(np.column_stack(m.node_xy(lattice[:, 0], lattice[:, 1])))
+    cells = band_cells(tolerance, m.delta_x * frame.kx, m.delta_y * frame.ky)
+    reduced_ring, passes, keep = _exact_loop(ring, s.mask, xy, tolerance, cells)
+    seconds = time.perf_counter() - t0
+    reduced, polygon = Polygon(frame.inverse(reduced_ring)), Polygon(frame.inverse(ring))
+    # The written polygon checked again, in the frame: side, and nearest node.
+    written = shapely.LinearRing(frame.forward(np.asarray(reduced.exterior.coords)))
+    held = shapely.contains_xy(Polygon(written), xy[:, 0], xy[:, 1])
+    near = shapely.contains_xy(written.buffer(frame.cell_m(m)), xy[:, 0], xy[:, 1])
+    mask = s.mask.astype(np.uint8)
+    nodes = int(s.mask.sum())
+    record: dict[str, bool | int | float] = {
+        "node_exact": True,
+        "nodes_on_wrong_side": int((held != s.mask.ravel()).sum()),
+        "nearest_node_m": float(shapely.distance(written, shapely.points(xy[near])).min()),
+        "reduce_passes": passes,
+        "keep_points": keep,
+        "pinch_nodes": s.pinch_nodes,
+        "nodes_moved_in": s.moved_in,
+        "nodes_moved_out": s.moved_out,
+        "nodes_lost": s.lost,
+    }
+    return replace(
+        fine,
+        fine=polygon,
+        fine_area=area_m2(polygon, dem_crs),
+        nodes=nodes,
+        nodes_area=nodes * mean_cell_area(mask, m),
+        mask=mask,
+        reduced=reduced,
+        reduced_area=area_m2(reduced, dem_crs),
+        tolerance=tolerance,
+        reduce_seconds=seconds,
+        node_exact=record,
+    )
+
+
+def _node_exact(
+    fine_ring: npt.NDArray[np.float64],
+    mask: npt.NDArray[np.bool_],
+    xy: npt.NDArray[np.float64],
+    tolerance: float,
+    cells: int,
+) -> tuple[npt.NDArray[np.float64], int]:
+    """The reduced ring, open, in the frame of `fine_ring` (the fine outline
+    of `mask`, counter-clockwise), and the passes it took: see :func:`_exact_loop`."""
+    ring, passes, _ = _exact_loop(fine_ring, mask, xy, tolerance, cells)
+    return ring, passes
+
+
+def _exact_loop(
+    fine_ring: npt.NDArray[np.float64],
+    mask: npt.NDArray[np.bool_],
+    xy: npt.NDArray[np.float64],
+    tolerance: float,
+    cells: int,
+) -> tuple[npt.NDArray[np.float64], int, int]:
+    """Reduce `fine_ring` to `tolerance` keeping the nodes of `keep_band(mask,
+    cells)` on their side and `CLEARANCE_M` off every collapse edge; then every
+    node of `xy` (row-major as `mask`) on the wrong side or nearer than that
+    becomes a keep-point too, and the reduction reruns from the fine ring
+    until none is. It ends: each pass adds a node, and with every node kept
+    the fine ring itself, at least cell/(2*sqrt(2)) from every node,
+    is an answer. Returns the ring, the passes and the keep-points used."""
+    keep = keep_band(mask, cells).ravel()
+    want = mask.ravel()
+    origin = fine_ring.min(axis=0)
+    passes = 0
+    while True:
+        passes += 1
+        out = reduce_ring(fine_ring - origin, tolerance, xy[keep] - origin, CLEARANCE_M)
+        if out.status != ReduceStatus.Ok:
+            raise CatchmentError(f"the outline could not be reduced: {out.status.name}")
+        ring = np.asarray(out.ring) + origin
+        line = shapely.LinearRing(ring)
+        wrong = shapely.contains_xy(Polygon(line), xy[:, 0], xy[:, 1]) != want
+        band = line.buffer(2 * CLEARANCE_M)
+        close = np.flatnonzero(shapely.contains_xy(band, xy[:, 0], xy[:, 1]))
+        wrong[close[shapely.distance(line, shapely.points(xy[close])) < CLEARANCE_M]] = True
+        if not wrong.any():
+            return ring, passes, int(keep.sum())
+        if (wrong & keep).any():
+            raise CatchmentError("the outline's reduction left a kept node on the wrong side")
+        keep |= wrong
 
 
 def _signed_area(ring: npt.NDArray[np.float64]) -> float:

@@ -53,6 +53,7 @@ LAYERS: tuple[dict[str, str], ...] = (
         "decompose": "",  # 23c: the partition rule; reads no machine, imports nothing
         "budget": "",  # the triangle budget's search; pure, imports nothing
         "network": "geodesy",  # 85: a catchment joined from a sub-catchment network
+        "divide": "",  # 219: the node set and its keep band; NumPy only
     },
     {  # L2: io/ codecs, and the one module that opens a connection
         "io": "io.ply io.vtk_legacy",
@@ -97,7 +98,7 @@ LAYERS: tuple[dict[str, str], ...] = (
         # preferred classes (preferred imported inside the function, sideways in L4)
         "feature_input": "border_simplify crs domain features io.geojson io.geopackage io.gml"
                          " io.repository legends preferred",
-        "catchment": "burn catchment_core crs gauge geodesy io.models io.repository mosaic"
+        "catchment": "burn catchment_core crs divide gauge geodesy io.models io.repository mosaic"
                      " outline resources sensitivity",
         "catchment_batch": "catchment crs gauge geodesy hydrography io.repository reference"
                            " resources",
