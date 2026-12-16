@@ -404,25 +404,87 @@ def test_6_two_read_only_entries_beside_two_writers(
     assert f"@reviewer (read-only, in {d.resolve()})" in line
 
 
-@pytest.mark.parametrize(
-    ("persona", "beside"),
-    [("perf", "tester"), ("tester", "perf"), ("perf", "reviewer"), ("reviewer", "perf")],
-)
-def test_6_rule_1_nothing_runs_beside_a_timing_run(
-    repo: Path, home: Path, trees: dict[str, Path], persona: str, beside: str
+# Ola's ruling of 2026-12-16: agents that only read and write, briefed with
+# --no-build, may work beside a timed @perf run; areas.json records the flag,
+# and an agent without that record counts as one that may build.
+
+MAY_BUILD = "may build or run tests beside a timed @perf run"
+LIGHT_ONLY = "no builds, test runs, model runs or other heavy computing"
+
+
+@pytest.mark.parametrize("persona", ["tester", "reviewer"])
+def test_6_rule_1_beside_a_timed_run_a_brief_needs_no_build(
+    repo: Path, home: Path, trees: dict[str, Path], persona: str
 ) -> None:
-    refused(repo, home, *run_as(persona, trees["B"], f"{beside}:{trees['A']}"),
-            says="nothing runs beside a timing run (@perf)")  # fmt: skip
+    ok(repo, home, *run_as("perf", trees["A"], "none"))
+    args = run_as(persona, trees["B"], f"perf:{trees['A']}")
+    refused(repo, home, *args, says="add --no-build")
+    line = concurrency(ok(repo, home, *args, "--no-build"))
+    assert f"@perf (writer, timed run, in {trees['A'].resolve()})" in line, line
+    assert LIGHT_ONLY in line, line
+    assert "light reading, searching and writing are fine" in line, line
+    assert "Hand back tests you write as not run" in line, line
 
 
-def test_6_perf_alone_says_nothing_runs_beside_it(repo: Path, home: Path) -> None:
+@pytest.mark.parametrize("flags", [(), ("--no-build",)])
+def test_6_a_timed_perf_runs_only_beside_agents_recorded_as_no_build(
+    repo: Path, home: Path, trees: dict[str, Path], flags: tuple[str, ...]
+) -> None:
+    ok(repo, home, *run_as("developer", trees["A"], "none", extra=flags))
+    for beside in (f"developer:{trees['A']}", "none"):  # none: the record still names it
+        args = run_as("perf", trees["B"], beside)
+        if flags:
+            line = concurrency(ok(repo, home, *args))
+            assert beside == "none" or "This run is timed" in line, line
+        else:
+            said = refused(repo, home, *args, says=MAY_BUILD)
+            assert str(trees["A"].resolve()) in said, said
+
+
+def test_6_an_agent_without_a_record_counts_as_one_that_may_build(
+    repo: Path, home: Path, trees: dict[str, Path]
+) -> None:
+    ok(repo, home, *run_as("reviewer", trees["C"], "none", extra=("--no-build",)))
+    refused(repo, home, *run_as("perf", trees["B"], f"reviewer:{trees['C']}"), says=MAY_BUILD)
+
+
+def test_6_no_build_alone_carries_the_limits_its_record_claims(
+    repo: Path, home: Path, trees: dict[str, Path]
+) -> None:
+    args = run_as("developer", trees["A"], "none", extra=("--no-build",))
+    assert LIGHT_ONLY in concurrency(ok(repo, home, *args))
+
+
+def test_6_perfs_own_no_build_bars_no_model_runs(
+    repo: Path, home: Path, trees: dict[str, Path]
+) -> None:
+    a, b = (("--area", f"docs/benchmarks/{name}") for name in "ab")
+    args = run_as("perf", trees["A"], "none", extra=("--no-build", *a))
+    line = concurrency(ok(repo, home, *args))
+    assert "You may not build C++ in this run." in line, line
+    assert "model runs" not in line, line
+    args = run_as("perf", trees["B"], f"perf:{trees['A']}", extra=b)
+    refused(repo, home, *args, says=MAY_BUILD)
+
+
+def test_6_three_writers_stays_the_limit_beside_a_timed_run(
+    repo: Path, home: Path, trees: dict[str, Path], tmp_path: Path
+) -> None:
+    d = add_worktree(repo, tmp_path.resolve() / "D", "wt-d")
+    args = run_as("architect", trees["C"], f"perf:{trees['A']}", f"tester:{trees['B']}",
+                  f"developer:{d}", extra=("--no-build",))  # fmt: skip
+    refused(repo, home, *args, says="at most three writers run at once")
+
+
+def test_6_perf_alone_says_who_may_join_it(repo: Path, home: Path) -> None:
     output = ok(repo, home, "perf", "--worktree", str(repo), "--beside", "none")
-    assert concurrency(output) == ("Concurrency: you run alone; nothing runs beside a timing run.")
+    assert concurrency(output) == (
+        "Concurrency: you run alone; only agents that just read and write may join a timed run."
+    )
 
 
 # Ola's rulings of 2026-10-27 and 2026-11-02 (perf.md §2): an untimed @perf
-# run, marked by --untimed, counts as one writer within the two-writer limit;
-# a timing run (no flag) still runs alone, read-only agents included.
+# run, marked by --untimed, counts as one writer within the writer limit.
 
 
 def test_6_untimed_perf_runs_beside_one_writer(
@@ -432,16 +494,15 @@ def test_6_untimed_perf_runs_beside_one_writer(
     line = concurrency(ok(repo, home, *args))
     assert f"@developer (writer, in {trees['A'].resolve()})" in line, line
     assert "untimed" in line, line
-    assert "nothing runs beside a timing run" not in line, line
+    assert "This run is timed" not in line, line
 
 
 def test_6_perf_beside_a_writer_without_untimed_is_refused(
     repo: Path, home: Path, trees: dict[str, Path]
 ) -> None:
-    refused(repo, home, *run_as("perf", trees["B"], f"developer:{trees['A']}"),
-            says="nothing runs beside a timing run (@perf)")  # fmt: skip
+    refused(repo, home, *run_as("perf", trees["B"], f"developer:{trees['A']}"), says=MAY_BUILD)
     refused(repo, home, *run_as("perf", trees["B"], f"reviewer:{trees['C']}"),
-            says="brief its untimed stages with --untimed")  # fmt: skip
+            says="brief @perf with --untimed")  # fmt: skip
 
 
 def test_6_untimed_perf_beside_three_writers_is_refused(
@@ -483,7 +544,7 @@ def test_6_untimed_perf_runs_beside_a_writer_and_a_reader(
         assert "This run is untimed." in line, line
     else:
         assert f"@perf (writer, untimed run, in {trees['B'].resolve()})" in line, line
-    assert "nothing runs beside a timing run" not in line, line
+    assert "This run is timed" not in line, line
 
 
 # Stage timing: a running @perf marks each stage with `brief.py stage <worktree>
@@ -500,12 +561,13 @@ def test_stage_a_running_perf_counts_as_timed_until_marked(
 ) -> None:
     ok(repo, home, *run_as("perf", trees["B"], "none"))
     beside_perf = run_as("developer", trees["A"], f"perf:{trees['B']}")
-    refused(repo, home, *beside_perf, says="nothing runs beside a timing run (@perf)")
+    refused(repo, home, *beside_perf, says="add --no-build")
     stage(repo, home, trees["B"], "untimed")
     line = concurrency(ok(repo, home, *beside_perf))
     assert f"@perf (writer, untimed run, in {trees['B'].resolve()})" in line, line
+    ok(repo, home, *beside_perf, "--no-build")
     stage(repo, home, trees["B"], "timed")
-    refused(repo, home, *beside_perf, says="nothing runs beside a timing run (@perf)")
+    refused(repo, home, *beside_perf, says="add --no-build")
 
 
 @pytest.mark.parametrize("mark", ["untimed", "timed"])
@@ -513,7 +575,7 @@ def test_stage_a_target_in_another_repository_reads_the_perfs_mark(
     repo: Path, home: Path, trees: dict[str, Path], tmp_path: Path, mark: str
 ) -> None:
     """2026-12-10: the @perf's entry is in its own repository's areas.json, not
-    the target's; an untimed mark lets the brief through, a timed one refuses."""
+    the target's; an untimed mark lets the brief through, a timed one asks for --no-build."""
     other = tmp_path.resolve() / "other"
     other.mkdir()
     for step in (("init", "-q", "-b", "master"), ("commit", "-q", "--allow-empty", "-m", "root")):
@@ -521,7 +583,10 @@ def test_stage_a_target_in_another_repository_reads_the_perfs_mark(
     ok(repo, home, *run_as("perf", trees["B"], "none", extra=(f"--{mark}",) * (mark == "untimed")))
     args = ["architect", "--worktree", str(other), "--beside", f"perf:{trees['B']}"]
     if mark == "timed":
-        refused(repo, home, *args, says="nothing runs beside a timing run (@perf)")
+        refused(repo, home, *args, says="add --no-build")
+        ok(repo, home, *run_as("developer", trees["A"], f"perf:{trees['B']}",
+                               extra=("--no-build",)))  # fmt: skip
+        ok(repo, home, "perf", "--worktree", str(other), "--beside", f"developer:{trees['A']}")
     else:
         assert f"@perf (writer, untimed run, in {trees['B']})" in concurrency(ok(repo, home, *args))
 
@@ -539,6 +604,19 @@ def test_stage_without_a_running_perf_is_refused(
     refused(repo, home, "stage", str(trees["B"]), "untimed", says="no running @perf in")
     ok(repo, home, *run_as("perf", trees["B"], "none"))
     refused(repo, home, "stage", str(trees["B"]), "later", says="timed|untimed")
+
+
+def test_stage_timed_is_refused_while_an_agent_that_may_build_runs(
+    repo: Path, home: Path, trees: dict[str, Path]
+) -> None:
+    ok(repo, home, *run_as("perf", trees["B"], "none", extra=("--untimed",)))
+    ok(repo, home, *run_as("developer", trees["A"], f"perf:{trees['B']}"))
+    said = refused(repo, home, "stage", str(trees["B"]), "timed", says=MAY_BUILD)
+    assert str(trees["A"].resolve()) in said, said
+    stage(repo, home, trees["B"], "untimed")
+    ok(repo, home, *run_as("developer", trees["A"], f"perf:{trees['B']}", extra=("--no-build",)))
+    said = ok(repo, home, "stage", str(trees["B"]), "timed")
+    assert "read-only agents and other repositories are not checked" in said, said
 
 
 def test_6_untimed_perf_runs_beside_a_reader_alone(
@@ -1063,6 +1141,7 @@ def areas(repo: Path) -> list[dict[str, Any]]:
 def area_brief(tree: Path, *area: str, persona: str = "developer", item: str = "") -> list[str]:
     args = [persona, "--worktree", str(tree), "--beside", "none"]
     args += ["--lane", "fast"] if persona == "developer" else []
+    args += ["--untimed"] if persona == "perf" else []  # a timed one minds who may build
     args += ["--increment", INCREMENT] if persona in ("tester", "reviewer") else []
     return [*args, *(["--item", item] if item else []), *(["--area", *area] if area else [])]
 

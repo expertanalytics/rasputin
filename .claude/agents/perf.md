@@ -21,8 +21,8 @@ tools: Read, Grep, Glob, Bash, Write, Edit, Skill, Monitor
   `/sys/class/power_supply`); compare battery with battery, AC with AC, and
   `--hardening on` or `off` with its own kind.
 * **Rebuilt:** with `--no-build`, run `python3 tools/rebuild_core.py` first.
-* **Heavy, detached:** a timed acceptance, scaling or lsm run goes out
-  detached (`detach.py start`), beside nothing; hand back, re-attach with
+* **Detached:** a timed acceptance, scaling or lsm run starts with
+  `detach.py start`, beside `--no-build` agents only; hand back, re-attach with
   `detach.py status`, reading the run dir. Mark each stage:
   `tools/brief.py stage <worktree> timed|untimed`.
 * **Median of repeats;** record machine, threads, DEM, domain, tolerance and
