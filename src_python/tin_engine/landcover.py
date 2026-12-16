@@ -131,7 +131,9 @@ def label_triangles(
 
 def _keys(pairs: npt.NDArray[np.int64], n: int) -> npt.NDArray[np.int64]:
     """Undirected edge keys, `min * n + max`."""
-    return np.minimum(pairs[:, 0], pairs[:, 1]) * n + np.maximum(pairs[:, 0], pairs[:, 1])
+    a, b = pairs[:, 0], pairs[:, 1]
+    keys: npt.NDArray[np.int64] = np.minimum(a, b) * n + np.maximum(a, b)
+    return keys
 
 
 def _member(values: npt.NDArray[np.int64], table: npt.NDArray[np.int64]) -> npt.NDArray[np.bool_]:

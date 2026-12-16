@@ -94,7 +94,8 @@ def start_slice(
     n = len(vertices)
 
     def key(a: npt.NDArray[np.int64], b: npt.NDArray[np.int64]) -> npt.NDArray[np.int64]:
-        return np.minimum(a, b) * n + np.maximum(a, b)
+        keys: npt.NDArray[np.int64] = np.minimum(a, b) * n + np.maximum(a, b)
+        return keys
 
     held = [key(tri[:, e], tri[:, (e + 1) % 3])[(cons >> e) & 1 == 1] for e in range(3)]
     pairs = edges.astype(np.int64)
