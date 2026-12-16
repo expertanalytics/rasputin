@@ -14,6 +14,8 @@ refusal is exit 2 with the reason on stderr and no block.
 
 The second form is @perf's mark at a stage boundary, on its areas.json entry; a
 brief beside a running @perf reads it, and an entry without one counts as timed.
+Beside a timed run an agent only reads and writes: --no-build says so in its brief
+and marks its entry, and an agent without that mark counts as one that may build.
 """
 
 from __future__ import annotations
@@ -69,6 +71,13 @@ HEADER = re.compile(
 END = re.compile(r"^<<<END BRIEF ([0-9a-f]{12})>>>[ \t]*$")
 MAX_QUOTED = 8
 MAX_WRITERS = 3  # pipe 3.6; the rule text below says "three"
+NO_BUILD = "You may not build C++ in this run."
+#: With --no-build, every persona but @perf: what its areas.json mark promises a timed run.
+LIGHT = (
+    f"{NO_BUILD} A timed run may be going on beside you: no builds, test runs, model runs or "
+    "other heavy computing until a new brief allows them; light reading, searching and writing "
+    "are fine. Hand back tests you write as not run, seen neither red nor green."
+)
 
 
 class BriefError(Exception):
@@ -213,6 +222,18 @@ def _overlap(mine: dict[str, str | list[str]], running: list[dict[str, str | lis
             )
 
 
+def _only_light(places: set[str], entries: list[dict[str, str | list[str]]]) -> None:
+    """A refusal naming each of `places` without a --no-build mark in `entries`."""
+    light = {str(e["worktree"]) for e in entries if e.get("build") == "no"}
+    if places - light:
+        raise BriefError(
+            f"the agents in {', '.join(sorted(places - light))} may build or run tests beside a "
+            "timed @perf run: brief them again with --no-build (a read-only agent has no record: "
+            "brief it after @perf), delete a finished one's note file, or "
+            "brief @perf with --untimed"
+        )
+
+
 def _concurrency(persona: str, worktree: Path, beside: list[str], no_build: bool,
                  untimed: bool = False, running: Sequence[str] = (),
                  quiet: Sequence[str] = ()) -> str:  # fmt: skip
@@ -223,9 +244,10 @@ def _concurrency(persona: str, worktree: Path, beside: list[str], no_build: bool
     too_many = BriefError("at most three writers run at once")
     if WRITES[persona] and len({str(worktree), *running}) > MAX_WRITERS:
         raise too_many
+    barred = NO_BUILD if persona == "perf" else LIGHT
     if beside == ["none"]:
-        alone = "Concurrency: you run alone"
-        return f"{alone}; nothing runs beside a timing run." if persona == "perf" else f"{alone}."
+        join = "; only agents that just read and write may join a timed run" * (persona == "perf")
+        return f"Concurrency: you run alone{join}." + f"\n{barred}" * no_build
     if "none" in beside:
         raise BriefError("--beside none goes alone, not with other --beside entries")
     others = []
@@ -239,10 +261,10 @@ def _concurrency(persona: str, worktree: Path, beside: list[str], no_build: bool
     everyone = [(persona, worktree), *others]
     perfs = {str(place) for name, place in others if name == "perf"}
     untimed = untimed or (persona != "perf" and bool(perfs) and perfs <= set(quiet))
-    if any(name == "perf" for name, _ in everyone) and not untimed:
+    if persona != "perf" and perfs and not untimed and not no_build:
         raise BriefError(
-            "nothing runs beside a timing run (@perf), read-only agents included; "
-            "brief its untimed stages with --untimed, or mark them with brief.py stage"
+            "beside a timed @perf run an agent only reads and writes: add --no-build, "
+            "or wait until @perf marks an untimed stage with brief.py stage"
         )
     writers = [place for name, place in everyone if WRITES[name]]
     if len({*map(str, writers), *running}) > MAX_WRITERS:
@@ -253,11 +275,12 @@ def _concurrency(persona: str, worktree: Path, beside: list[str], no_build: bool
         if not WRITES[who] and where in writers:
             raise BriefError(f"@{who} is read-only and shares {where} with a writer")
     kinds = {name: "writer" if WRITES[name] else "read-only" for name, _ in others}
-    if untimed and perfs:
-        kinds["perf"] = "writer, untimed run"
+    mark = "untimed" if untimed else "timed"
+    if perfs:
+        kinds["perf"] = f"writer, {mark} run"
     listed = ", ".join(f"@{name} ({kinds[name]}, in {place})" for name, place in others)
-    build = "You may not build C++ in this run." if no_build else "You may build C++ in this run."
-    tail = " This run is untimed." if untimed and persona == "perf" else ""
+    build = barred if no_build else "You may build C++ in this run."
+    tail = f" This run is {mark}." if persona == "perf" else ""
     return (f"Concurrency: also running: {listed}. At most three writers run at once; read-only "
             "agents do not count toward the three, as long as no writer changes the files they "
             f"read.{tail}\n{build}")  # fmt: skip
@@ -279,8 +302,12 @@ def _stage(argv: list[str]) -> str:
         if store.is_file() else []  # fmt: skip
     if not any(e["persona"] == "perf" for e in mine):
         raise BriefError(f"no running @perf in {worktree}")
+    note = ""
+    if argv[1] == "timed":
+        _only_light({str(e["worktree"]) for e in running}, running)
+        note = "; read-only agents and other repositories are not checked"
     _save(store, [*running, *({**e, "timed": argv[1]} for e in mine)])
-    return f"@perf in {worktree}: {argv[1]}\n"
+    return f"@perf in {worktree}: {argv[1]}{note}\n"
 
 
 def _from_increment(path: Path, shown: str) -> list[str]:
@@ -390,17 +417,20 @@ def _brief(argv: list[str] | None) -> str:
             "area": sorted(_area(str(worktree), declared, declared))}  # fmt: skip
     if persona == "perf":
         mine["timed"] = "untimed" if args.untimed else "timed"
+    elif args.no_build:
+        mine["build"] = "no"
     if WRITES[persona]:
         _overlap(mine, running)
     limit = ", ".join(limits) or "nothing"
-    # each --beside @perf's own store: a target in another repository keeps its own
-    perfs = [_checkout(place) for name, _, place in (b.partition(":") for b in args.beside)
-             if name == "perf" and place]  # fmt: skip
-    theirs = [e for p in perfs for e in _running(p, mine=True)[1]]
-    quiet = [str(e["worktree"]) for e in [*running, *theirs] if e.get("timed") == "untimed"]
+    # each --beside agent's own store: a target in another repository keeps its own
+    places = [_checkout(b.partition(":")[2]) for b in args.beside if b.partition(":")[2]]
+    known = [*running, *(e for p in places for e in _running(p, mine=True)[1])]
+    quiet = [str(e["worktree"]) for e in known if e.get("timed") == "untimed"]
     body = [fixed, _concurrency(persona, worktree, args.beside, args.no_build, args.untimed,
                                 [str(e["worktree"]) for e in running], quiet),
             f"Write limit: {limit}, and your note file.", *_local(worktree), *parts]  # fmt: skip
+    if persona == "perf" and not args.untimed:
+        _only_light({*map(str, places), *(str(e["worktree"]) for e in running)}, known)
     if persona == "reviewer":
         body.insert(3, REVIEW_LINE)
     if args.ola:
