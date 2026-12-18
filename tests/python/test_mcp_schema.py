@@ -366,7 +366,7 @@ class TestR2TheRealPositionals:
 #: pinned count would turn red on every merge that adds a CLI option without
 #: saying anything about the schema.
 TOOL_NAMES = [
-    "mesh", "palette", "catchment", "network_catchment", "station_catchments",
+    "mesh", "level_lakes", "palette", "catchment", "network_catchment", "station_catchments",
     "fetch", "fetch_stations", "sources", "gml_to_gpkg", "version",
 ]  # fmt: skip
 
@@ -514,9 +514,12 @@ class TestTheRealApp:
         # budget's `--triangles`, `--max-triangles` and `--rms` (increment 104)
         # and `mesh --reservoirs` (increment 105; 16,575 at section 3). The bound
         # is about 20 % above the measure, rounded up to a thousand, as 20,000 was
-        # above 16,575: room for help text to grow.
+        # above 16,575: room for help text to grow. `level-lakes` (increment 234)
+        # brings 30,632 to 31,400 on @tester's scratch reference, whose help is
+        # one short line per option; the real help is estimated at 900 bytes
+        # more, and the bound is again about 20 % above, rounded up.
         size = sum(len(json.dumps(d.tool().input_schema)) for d in mcp_schema.derive(app))
-        assert size < 31_000, size
+        assert size < 39_000, size
 
     def test_descriptions_and_annotations(self) -> None:
         tools = {name: d.tool() for name, d in derived(app).items()}
@@ -587,6 +590,7 @@ def writes_of(tool: Any, arguments: dict[str, Any]) -> list[tuple[str, str]]:
 #: visible edit here.
 WRITABLE = {
     ("mesh", "out"), ("mesh", "out_edges"), ("mesh", "stats"), ("mesh", "record_path"),
+    ("level_lakes", "out"),
     ("palette", "out"),
     ("catchment", "out"),
     ("network_catchment", "out"),
