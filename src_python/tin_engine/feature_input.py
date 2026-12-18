@@ -607,12 +607,15 @@ def _refuse_invalid(
     own: str,
     mesh_crs: str,
     threads: int,
+    *,
+    user: str = "the mesh",
 ) -> npt.NDArray[np.bool_]:
     """Which of ``moved`` (in ``mesh_crs``) have a bounding box meeting
     ``box`` (closed intervals; None: every one); an :class:`InvalidPolygons`
     listing, by fid, every one of those that is not valid, with GEOS's reason,
     and whether it was valid in the file's CRS ``own`` before the move. The
-    far ones are never overlaid, so they are not checked."""
+    far ones are never overlaid, so they are not checked. ``user`` names
+    who takes valid polygons only."""
     shapes = np.empty(len(moved), dtype=object)
     shapes[:] = list(moved)
     near = np.ones(len(shapes), dtype=bool)
@@ -643,7 +646,7 @@ def _refuse_invalid(
         )
     raise InvalidPolygons(
         f"{name}: {len(bad)} of the {int(near.sum())} polygons reaching the read region are not"
-        f" valid in {mesh_crs}, the DEM's CRS; the mesh takes valid polygons only. Repair them"
+        f" valid in {mesh_crs}, the DEM's CRS; {user} takes valid polygons only. Repair them"
         f" in {mesh_crs} (shapely.make_valid, or QGIS's Fix geometries) and run again:\n"
         + "\n".join(lines)
     )

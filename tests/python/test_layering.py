@@ -54,6 +54,8 @@ LAYERS: tuple[dict[str, str], ...] = (
         "budget": "",  # the triangle budget's search; pure, imports nothing
         "network": "geodesy",  # 85: a catchment joined from a sub-catchment network
         "divide": "",  # 219: the node set and its keep band; NumPy only
+        # 234: lake levels, each node's owner across tiles, crests; NumPy and Shapely
+        "lake_levels": "io.models mosaic",
     },
     {  # L2: io/ codecs, and the one module that opens a connection
         "io": "io.ply io.vtk_legacy",
@@ -131,9 +133,10 @@ LAYERS: tuple[dict[str, str], ...] = (
                " dem_heights dem_input domain decompose edge_strip elevation feature_input features"
                " fetch.features fetch.http fetch.nve fetch.plan fetch.run final_check gauge"
                " geodesy gml_import grid_domain hydrography io.cog io.domain_file io.geojson"
-               " io.geopackage_write io.mesh_index io.models io.network_file io.ply io.repository"
-               " io.rivers io.station_set io.vtk_legacy land_cover_fractions landcover legends"
-               " land_cover_classes land_cover_map"
+               " io.geopackage_write io.geotiff_write io.mesh_index io.models io.network_file"
+               " io.ply io.repository"
+               " io.rivers io.station_set io.vtk_legacy lake_levels land_cover_fractions landcover"
+               " legends land_cover_classes land_cover_map"
                " mcp.http mcp.server mosaic network palettes plugins polygon_fractions preferred"
                " raster"
                " refine_job resources"

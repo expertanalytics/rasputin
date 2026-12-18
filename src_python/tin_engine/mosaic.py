@@ -161,16 +161,8 @@ def plan_mosaic(
     """
     if not footprints:
         raise MosaicError("no tiles to plan a mosaic from")
-    groups: list[list[TileFootprint]] = []
-    for footprint in sorted(footprints, key=lambda f: f.name):
-        group = next((g for g in groups if _aligned(g[0].meta, footprint.meta)), None)
-        if group is None:
-            groups.append([footprint])
-        else:
-            group.append(footprint)
-
     chosen: list[_Lattice] = []
-    for group in groups:
+    for group in map(list, lattices(footprints)):
         reference, placed = _placed(group)
         window = _window(bounds, reference, group[0].meta, placed)
         selected = [p for p in placed if window is not None and p.meets(*window)]
@@ -315,6 +307,19 @@ def assemble(
             if seam is not None:
                 seams.append(seam)
     return Mosaic(tile=DemTile._adopt(plan.meta, canvas), plan=plan, seams=tuple(seams))
+
+
+def lattices(footprints: Sequence[TileFootprint]) -> tuple[tuple[TileFootprint, ...], ...]:
+    """The footprints grouped by lattice (`_aligned`), each group sorted by
+    name, the groups in the order of their first names."""
+    groups: list[list[TileFootprint]] = []
+    for footprint in sorted(footprints, key=lambda f: f.name):
+        group = next((g for g in groups if _aligned(g[0].meta, footprint.meta)), None)
+        if group is None:
+            groups.append([footprint])
+        else:
+            group.append(footprint)
+    return tuple(map(tuple, groups))
 
 
 def _aligned(a: RasterMeta, b: RasterMeta) -> bool:

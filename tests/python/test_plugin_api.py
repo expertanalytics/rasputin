@@ -78,7 +78,9 @@ SIGNATURES: dict[str, str] = {
     "core_args": "(tile: 'DemTile') -> 'RasterArgs'",
     "destination": "(out: 'Path', hint: 'str' = '--out') -> 'Path'",
     "encode_geotiff": (
-        "(grid: 'npt.ArrayLike', x0: 'float', y0: 'float', step: 'float', epsg: 'int') -> 'bytes'"
+        "(grid: 'npt.ArrayLike', x0: 'float', y0: 'float', step: 'float', epsg: 'int', *,"
+        " nodata: 'float | None' = None, tile: 'int | None' = None, compress: 'bool' = False)"
+        " -> 'bytes'"
     ),
     "frame_factors": ("(crs: 'str | CRS', lon: 'Any', lat: 'Any') -> 'tuple[Xy, Xy]'"),
     "open_dem": ("(request: 'DemRequest', resources: 'Resources | None' = None) -> 'DemInput'"),
