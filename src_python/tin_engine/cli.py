@@ -9,6 +9,7 @@ core never sees a file, a path or a CRS. Everything that has to know both sides 
 from __future__ import annotations
 
 import asyncio
+import collections
 import csv
 import datetime
 import functools
@@ -23,7 +24,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Final, Literal, TextIO, cast, get_args
+from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, TextIO, cast, get_args
 
 import numpy as np
 import numpy.typing as npt
@@ -100,6 +101,7 @@ from tin_engine.dem_input import (
     TargetRegionError,
     assemble_dem,
     load_piece,
+    open_dem,
     piece_plan,
     plan_dem,
     repository_for,
@@ -118,6 +120,9 @@ from tin_engine.feature_input import (
     InvalidPolygons,
     LandCoverClasses,
     SourceLines,
+    _moved,
+    _polygonal,
+    _refuse_invalid,
     edges_of,
     read_class_polygons,
     read_lake_polygons,
@@ -153,9 +158,11 @@ from tin_engine.io.geopackage_write import (
     write_styles,
     write_triangles,
 )
+from tin_engine.io.geotiff_write import encode_geotiff
 from tin_engine.io.models import (
     BY_NAME,
     UNITS,
+    Bounds,
     ClassFractions,
     DemTile,
     HeightTable,
@@ -163,6 +170,7 @@ from tin_engine.io.models import (
     RasterMeta,
     ZSpelling,
     ZUnit,
+    valid_mask,
 )
 from tin_engine.io.network_file import outlet_point, read_links, unit_geometries, units_at
 from tin_engine.io.ply import field_comments, write_ply
@@ -176,6 +184,22 @@ from tin_engine.io.repository import (
 from tin_engine.io.rivers import read_segments
 from tin_engine.io.station_set import read_nve_lakes, read_references, read_stations
 from tin_engine.io.vtk_legacy import write_vtk
+from tin_engine.lake_levels import (
+    CrestFigure,
+    Gathered,
+    LakeLevel,
+    ShoreFigure,
+    crest_nodes,
+    lake_values,
+    level_cells,
+    level_of,
+    merge_shores,
+    outlines_mask,
+    owned_nodes,
+    raise_crests,
+    ranked,
+    shore_ring,
+)
 from tin_engine.land_cover_classes import edge_cleanup, known_codes, shipped_names
 from tin_engine.land_cover_classes import load as load_classes
 from tin_engine.land_cover_fractions import ClassRaster, merge_zero_share
@@ -2870,6 +2894,259 @@ def _land_cover(
     return codes, text + "0 = every constraint line; no triangle", marks, filled
 
 
+#: The geometry types a lakes file holds.
+POLYGONAL = ("Polygon", "MultiPolygon")
+#: Metres past a tile's node box a lake is clipped at: more than `INSIDE_M`,
+#: so the clip's own edge changes no node's inner test.
+CLIP_M = 20.0
+
+
+def _digest(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _input(path: Path) -> dict[str, Any]:
+    """A file's path and SHA-256; a folder's, each file's by name."""
+    files = sorted(p for p in path.iterdir() if p.is_file()) if path.is_dir() else []
+    said = {p.name: _digest(p) for p in files} if path.is_dir() else _digest(path)
+    return {"path": str(path), "sha256": said}
+
+
+def _features(
+    path: Path, layer: str | None, crs: str, flag: str, kinds: tuple[str, ...],
+    extra: tuple[str, ...] = (),
+) -> tuple[tuple[BaseGeometry, ...], tuple[tuple[Any, ...], ...]]:  # fmt: skip
+    """Every feature of ``path`` in ``crs``, 2-D, with its ``extra`` attributes.
+    Refused naming ``flag``: a feature of another kind than ``kinds``, and an
+    invalid polygon."""
+    try:
+        read = read_source(path, layer, None, lambda own: None, extra=extra)
+        found = []
+        for fid, g, _ in read.rows:
+            if g is None or g.is_empty or g.geom_type not in kinds:
+                kind = "nothing" if g is None or g.is_empty else f"a {g.geom_type}"
+                raise FeatureError(
+                    f"{path.name}: feature {fid} is {kind}, not a {kinds[0].lower()}"
+                )
+            found.append((fid, shapely.force_2d(g)))
+        moved = _moved(path.name, found, read.crs, crs, 1)
+        if kinds == POLYGONAL:
+            fids, own = [f for f, _ in found], [g for _, g in found]
+            _refuse_invalid(path.name, fids, moved, own, None, read.crs, crs, 1)
+    except FeatureError as exc:
+        raise typer.BadParameter(str(exc), param_hint=flag) from exc
+    return tuple(moved), read.extra
+
+
+def _holds(m: RasterMeta, p: Point) -> bool:
+    """A node cell of ``m`` holds ``p``, its edges included."""
+    r, c = m.index_of(p.x, p.y)
+    return bool(-0.5 <= r <= m.rows - 0.5 and -0.5 <= c <= m.cols - 0.5)
+
+
+def level_lakes(
+    dem: Annotated[
+        Path, typer.Option("--dem", help="The DEM: a GeoTIFF or a directory of tiles, in metres.")
+    ],
+    lakes: Annotated[
+        Path,
+        typer.Option(
+            "--lakes",
+            help="The lake polygons (.geojson, .gpkg or .gml), in the CRS their file states. "
+            "Their vatnlnr and navn, when present, name them in the record.",
+        ),
+    ],
+    out: Annotated[
+        Path,
+        typer.Option(
+            "--out",
+            writable=True,
+            help="A new or empty folder: each tile under its own name, and level-lakes.json.",
+        ),
+    ],
+    lakes_layer: Annotated[
+        str | None, typer.Option("--lakes-layer", help="The GeoPackage's features table.")
+    ] = None,
+    crest: Annotated[
+        Path | None,
+        typer.Option(
+            "--crest",
+            help="Points, each naming the DEM node whose cell holds it, raised to the highest "
+            "--crest-dem node in that cell: a crest narrower than the DEM's cells. Never lowered.",
+        ),
+    ] = None,
+    crest_dem: Annotated[
+        Path | None,
+        typer.Option(
+            "--crest-dem",
+            help="The finer DEM holding the --crest crests: a GeoTIFF or a directory of tiles, "
+            "in --dem's CRS.",
+        ),
+    ] = None,
+) -> None:
+    """Write the DEM's tiles with every lake at one level, land untouched.
+
+    A lake's level is the median of the DEM nodes more than 15 m inside its
+    outline (all its nodes when fewer than 5 lie that far in), islands left
+    out, each position counted from one tile: within a lattice the tile it
+    lies deepest in, and where lattices overlap the one with more tiles.
+    Every node inside the outline, on every tile, takes it; a node of two
+    lakes, the lower. Every other node is the tile's own, NoData included.
+    Each tile keeps its name and nodes, written float32, tiled, zlib with the
+    floating-point predictor. The record lists each lake's level, its nodes,
+    and its shore nodes under the level.
+    """
+    if (crest is None) != (crest_dem is None):
+        raise typer.BadParameter(
+            "--crest and --crest-dem go together", param_hint="--crest" if crest else "--crest-dem"
+        )
+    target = cli_kit.destination(out)
+    if target.exists() and (not target.is_dir() or any(target.iterdir())):
+        raise typer.BadParameter(f"{target} is not a new or empty folder", param_hint="--out")
+    with _dem_refusals((dem,)):
+        repo = repository_for((dem,))
+        tiles = repo.footprints()
+    crss = sorted({f.meta.crs for f in tiles})
+    m0 = tiles[0].meta
+    if len(crss) > 1:
+        raise typer.BadParameter(
+            f"tiles in more than one CRS: {', '.join(crss)}", param_hint="--dem"
+        )
+    if m0.geographic:
+        raise typer.BadParameter(
+            f"is in degrees ({m0.crs}); give one in metres", param_hint="--dem"
+        )
+    if any(f.meta.epsg is None or f.meta.delta_x != f.meta.delta_y for f in tiles):
+        raise typer.BadParameter("needs square cells and an EPSG code", param_hint="--dem")
+    outlines, extra = _features(lakes, lakes_layer, m0.crs, "--lakes", POLYGONAL,
+                                ("vatnlnr", "navn"))  # fmt: skip
+    tree = shapely.STRtree(outlines)
+
+    def met(m: RasterMeta) -> tuple[list[int], list[int], list[BaseGeometry]]:
+        """The lakes whose box meets ``m``'s node box plus `CLIP_M`, and of
+        them those meeting it, clipped to it."""
+        x0, y0, x1, y1 = m.node_box()
+        box = shapely.box(x0 - CLIP_M, y0 - CLIP_M, x1 + CLIP_M, y1 + CLIP_M)
+        queried = sorted(map(int, tree.query(box)))
+        cut = [g if box.covers(g) else _polygonal(box.intersection(g))
+               for g in (outlines[k] for k in queried)]  # fmt: skip
+        kept = [(k, g) for k, g in zip(queried, cut, strict=True) if g is not None]
+        return queried, [k for k, _ in kept], [g for _, g in kept]
+
+    crests: dict[str, tuple[npt.NDArray[np.int64], DemTile]] = {}
+    if crest is not None and crest_dem is not None:
+        points, _ = _features(crest, None, m0.crs, "--crest", ("Point",))
+        for p in (p for p in points if not any(_holds(f.meta, p) for f in tiles)):
+            raise typer.BadParameter(
+                f"crest point ({p.x:g}, {p.y:g}) lies on no tile", param_hint="--crest"
+            )
+        for f in tiles:
+            m, held = f.meta, [p for p in points if _holds(f.meta, p)]
+            if not held:
+                continue
+            try:
+                nodes = crest_nodes(m, held, outlines_mask(m, met(m)[2]))
+            except ValueError as exc:
+                raise typer.BadParameter(str(exc), param_hint="--crest") from exc
+            xy = np.array([m.node_xy(float(r), float(c)) for r, c in nodes])
+            half = np.array([m.delta_x, m.delta_y]) / 2
+            cells = Bounds.of((*(xy.min(axis=0) - half), *(xy.max(axis=0) + half)))
+            where = ", ".join(f"({p.x:g}, {p.y:g})" for p in held)
+            try:
+                fine = open_dem(DemRequest(sources=(crest_dem,), bounds=cells)).tile
+            except ValueError as exc:
+                raise typer.BadParameter(
+                    f"does not cover the cells of crest points {where}: {cli_kit.words(exc)}",
+                    param_hint="--crest-dem",
+                ) from exc
+            try:  # refused here, before any tile is read
+                raise_crests(np.zeros(nodes.max(axis=0) + 1, np.float32), m, nodes, fine)
+            except ValueError as exc:
+                raise typer.BadParameter(str(exc), param_hint="--crest-dem") from exc
+            crests[f.name] = (nodes, fine)
+
+    left = collections.Counter(k for f in tiles for k in met(f.meta)[0])
+    parts: dict[int, list[Gathered]] = {}
+    found: dict[int, LakeLevel] = {}
+    for f in tiles:
+        queried, ix, geoms = met(f.meta)
+        with _dem_refusals((dem,)):
+            tile = repo.load(f.name)
+        values = lake_values(tile, owned_nodes(f.meta, f.name, tiles), geoms)
+        for k, part in zip(ix, values, strict=True):
+            parts.setdefault(k, []).append(part)
+        for k in queried:
+            left[k] -= 1
+            if not left[k]:
+                found[k] = level_of(k, parts.pop(k, []))
+    levels = [found[k] if k in found else level_of(k, []) for k in range(len(outlines))]
+
+    shores: dict[int, list[ShoreFigure]] = {}
+    written = []
+    target.mkdir(parents=True, exist_ok=True)
+    for f in tiles:
+        m, (_, ix, geoms) = f.meta, met(f.meta)
+        with _dem_refusals((dem,)):
+            tile = repo.load(f.name)
+        given = [levels[k] for k in ix]
+        grid, raised = level_cells(tile, geoms, given), tuple[CrestFigure, ...]()
+        if f.name in crests:
+            grid, raised = raise_crests(grid, m, *crests[f.name])
+        owned = owned_nodes(m, f.name, tiles)
+        for k, s in zip(ix, shore_ring(tile, geoms, given, owned=owned), strict=True):
+            shores.setdefault(k, []).append(s)
+        lake_mask = outlines_mask(
+            m, [g for g, lv in zip(geoms, given, strict=True) if lv.level_m is not None]
+        )
+        blob = encode_geotiff(grid, m.x_min, m.y_max, m.delta_x, cast(int, m.epsg),
+                              nodata=m.nodata, tile=512, compress=True)  # fmt: skip
+        try:
+            (target / f.name).write_bytes(blob)
+        except OSError as exc:
+            raise typer.BadParameter(
+                f"cannot write {target / f.name}: {exc}", param_hint="--out"
+            ) from exc
+        written.append({
+            "name": f.name, "sha256": hashlib.sha256(blob).hexdigest(),
+            "source_sha256": _digest(dem / f.name if dem.is_dir() else dem),
+            "lakes_met": len(ix),
+            "cells_set": int((lake_mask & valid_mask(np.asarray(tile.array), m.nodata)).sum()),
+            "crest_nodes": [c.model_dump() for c in raised],
+        })  # fmt: skip
+
+    cover = shapely.union_all([shapely.box(*f.meta.node_box()) for f in tiles])
+    past = np.flatnonzero(~shapely.covers(cover, np.array(outlines, dtype=object)))
+    columns = list(dict.fromkeys(["index", "vatnlnr", "navn", *LakeLevel.model_fields,
+                                  *ShoreFigure.model_fields]))  # fmt: skip
+    rows = []
+    for k, lv in enumerate(levels):
+        said = {"vatnlnr": extra[k][0], "navn": extra[k][1]} | lv.model_dump()
+        said |= merge_shores(k, shores.get(k, [])).model_dump()
+        rows.append([said[c] for c in columns])
+    record = {
+        "command": _command(),
+        "rasputin_version": installed_version(),
+        "inputs": {"--dem": {"path": str(dem)}} | {flag: _input(p) for flag, p in (
+            ("--lakes", lakes), ("--crest", crest), ("--crest-dem", crest_dem),
+        ) if p is not None},
+        "lakes_layer": lakes_layer,
+        "crs": m0.crs,
+        "lattices": [{"first_tile": g[0].name, "tiles": len(g)} for g in ranked(tiles)],
+        "tiles": written,
+        "lakes_read": len(levels),
+        "lakes_levelled": sum(lv.level_m is not None for lv in levels),
+        "lakes_past_tiles": [int(k) for k in past],
+        "lakes_meeting_nodata": [lv.index for lv in levels if lv.nodata_nodes],
+        "lakes": {"columns": columns, "rows": rows},
+    }  # fmt: skip
+    try:
+        (target / "level-lakes.json").write_text(json.dumps(record, indent=1) + "\n", "utf-8")
+    except OSError as exc:
+        raise typer.BadParameter(f"cannot write the record: {exc}", param_hint="--out") from exc
+    typer.echo(f"{target}")
+
+
 def palette(
     name: Annotated[
         str,
@@ -4884,7 +5161,7 @@ def station_catchments(
 
 app.callback()(main)
 for panel, commands in (
-    (MESHING, (mesh, palette)),
+    (MESHING, (mesh, level_lakes, palette)),
     (CATCHMENTS, (catchment, network_catchment, station_catchments)),
     (DATA, (fetch, fetch_stations, sources, gml_to_gpkg)),
     (OTHER, (version,)),
