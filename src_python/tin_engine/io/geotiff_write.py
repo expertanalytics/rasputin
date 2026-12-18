@@ -8,6 +8,7 @@ path, no file.
 from __future__ import annotations
 
 import io
+from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
 import numpy as np
@@ -15,6 +16,28 @@ import numpy.typing as npt
 import tifffile
 
 _TIEPOINT, _SCALE, _GEOKEYS, _NODATA = 33922, 33550, 34735, 42113
+
+
+def can_compress() -> bool:
+    """Whether tifffile's own encoder tables hold `compress`'s zlib and
+    floating-point predictor (the predictor needs the `codecs` extra)."""
+    tiff = tifffile.TIFF
+    return (
+        tifffile.PREDICTOR.FLOATINGPOINT in tiff.PREDICTORS
+        and tifffile.COMPRESSION.ADOBE_DEFLATE in tiff.COMPRESSORS
+    )
+
+
+def codec_versions() -> dict[str, str | None]:
+    """The installed tifffile and imagecodecs versions; None for one absent."""
+
+    def of(name: str) -> str | None:
+        try:
+            return version(name)
+        except PackageNotFoundError:
+            return None
+
+    return {"tifffile": of("tifffile"), "imagecodecs": of("imagecodecs")}
 
 
 def encode_geotiff(

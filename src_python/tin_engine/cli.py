@@ -158,7 +158,7 @@ from tin_engine.io.geopackage_write import (
     write_styles,
     write_triangles,
 )
-from tin_engine.io.geotiff_write import encode_geotiff
+from tin_engine.io.geotiff_write import can_compress, codec_versions, encode_geotiff
 from tin_engine.io.models import (
     BY_NAME,
     UNITS,
@@ -2933,7 +2933,7 @@ def _features(
         moved = _moved(path.name, found, read.crs, crs, 1)
         if kinds == POLYGONAL:
             fids, own = [f for f, _ in found], [g for _, g in found]
-            _refuse_invalid(path.name, fids, moved, own, None, read.crs, crs, 1)
+            _refuse_invalid(path.name, fids, moved, own, None, read.crs, crs, 1, user="level-lakes")
     except FeatureError as exc:
         raise typer.BadParameter(str(exc), param_hint=flag) from exc
     return tuple(moved), read.extra
@@ -2997,6 +2997,12 @@ def level_lakes(
     floating-point predictor. The record lists each lake's level, its nodes,
     and its shore nodes under the level.
     """
+    if not can_compress():  # before any tile is read
+        raise typer.BadParameter(
+            "the tiles are written zlib with the floating-point predictor, which needs the "
+            "codecs extra (imagecodecs): pip install 'rasputin[codecs]'",
+            param_hint="--out",
+        )
     if (crest is None) != (crest_dem is None):
         raise typer.BadParameter(
             "--crest and --crest-dem go together", param_hint="--crest" if crest else "--crest-dem"
@@ -3127,6 +3133,7 @@ def level_lakes(
     record = {
         "command": _command(),
         "rasputin_version": installed_version(),
+        "codec_versions": codec_versions(),
         "inputs": {"--dem": {"path": str(dem)}} | {flag: _input(p) for flag, p in (
             ("--lakes", lakes), ("--crest", crest), ("--crest-dem", crest_dem),
         ) if p is not None},
