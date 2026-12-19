@@ -247,9 +247,47 @@ def test_the_variable_redirects_add_search_and_list(
 def test_unset_the_ledger_stays_the_default(
     live: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
+    findings.LEDGER.write_text("")  # a checkout holding the ledger, empty so far
     main(capsys, "add", "A public result.", "--commit", HEAD, "--topic=x", "--ola", AGREED)
     assert main(capsys, "list")[0].startswith("1. A public result.")
     assert findings.LEDGER.exists() and not live[0].exists()
+
+
+@pytest.fixture
+def shown(live: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> Path:
+    """No working-tree ledger; the ledger only on `private/master` of the tool's repository,
+    here the test's own (`paths`), as in the public main checkout."""
+    home = live[0].parent
+    (home / "docs").mkdir()
+    (home / "docs" / "findings.jsonl").write_text(json.dumps(
+        {"text": "Stranded ice widens both gaps.", "commit": HEAD, "date": "2026-12-01",
+         "topics": ["ice"], "ola": AGREED}) + "\n")  # fmt: skip
+    git(home, "add", "docs/findings.jsonl")
+    git(home, "commit", "-q", "-m", "ledger")
+    git(home, "update-ref", "refs/remotes/private/master", "HEAD")
+    git(home, "rm", "-q", "docs/findings.jsonl")  # gone from the working tree
+    monkeypatch.setattr(importlib.import_module("u1_findings"), "ROOT", home)
+    return home
+
+
+def test_without_a_working_tree_ledger_search_and_list_read_private_master(
+    shown: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(capsys, "search", "stranded", "ice")[0].startswith("1. Stranded ice widens")
+    assert main(capsys, "list")[0].startswith("1. Stranded ice widens")
+    assert not findings.LEDGER.exists()
+
+
+@pytest.mark.parametrize("argv", [
+    ["add", "A.", "--commit", HEAD, "--topic=x", "--ola", AGREED],
+    ["replace", "1", "A.", "--ola", AGREED], ["drop", "1"]])  # fmt: skip
+def test_without_a_working_tree_ledger_writes_are_refused_naming_where(
+    shown: Path, capsys: pytest.CaptureFixture[str], argv: list[str]
+) -> None:
+    assert findings.main(argv) == 1
+    said = capsys.readouterr().err
+    assert "private/master" in said and "FINDINGS_LEDGER" in said
+    assert not findings.LEDGER.exists()
 
 
 def test_the_commit_is_checked_in_the_ledgers_own_repository(paths: tuple[Path, Path]) -> None:

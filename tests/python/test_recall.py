@@ -225,3 +225,85 @@ def test_a_word_in_the_context_counts_and_small_words_do_not(where: dict) -> Non
     run(where, "the", "shall")
     with pytest.raises(questions.RefusedError):
         ask(store, "Shall the sliver go?")
+
+
+# ---------------------------------------------------- research notes and study branches
+
+RESEARCH = {
+    "docs/ideas/research/2026-11-10-lake-ice.md":
+        "# Lake ice\n\n**Question.** When?\n\n**Answer.** Mid-June, ice-out late.\n",
+    "docs/ideas/research/2026-11-11-snow-on-ice.md":
+        "# Snow on ice\n\n**Snow lies on the ice** until May; ice-out follows.\n",
+    "docs/ideas/research/2026-11-11-snow-on-ice/trials.txt": "trial 1: ice-out 12 June\n",
+    "docs/ideas/research/2026-11-11-snow-on-ice/trials.py": "# ice-out script, not a note\n",
+}  # fmt: skip
+
+
+def commit(repo: Path, files: dict[str, str], message: str) -> None:
+    for path, text in files.items():
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text(text)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", message)
+
+
+@pytest.fixture
+def studies(where: dict[str, Path]) -> dict[str, Path]:
+    """Research notes on `master`, and study branches: one with unmerged work, one merged,
+    one not named `worktree-*`."""
+    repo = where["repo"]
+    commit(repo, RESEARCH, "notes")
+    git(repo, "branch", "worktree-merged")
+    git(repo, "checkout", "-q", "-b", "worktree-open")
+    commit(repo, {
+        "docs/ideas/research/2026-12-16-ice-out.md": "# Ice-out\n\n**Answer.** Ice-out is late.\n",
+        "docs/increments/120-ice-out.md": "# 120\n\n**Goal.** Model ice-out.\n",
+        "docs/benchmarks/2026-12-17/ice-out/README.md": "# Run\n\n**Verdict: ice-out PASS.**\n",
+        "docs/ideas/research/2026-11-10-lake-ice.md":  # edited on the branch
+            RESEARCH["docs/ideas/research/2026-11-10-lake-ice.md"] + "More ice-out.\n",
+        "docs/elsewhere/ice-out.md": "**ice-out, not a searched folder**\n",
+    }, "study")  # fmt: skip
+    git(repo, "checkout", "-q", "-b", "other-study")
+    commit(repo, {"docs/increments/121-ice-out.md": "**ice-out on a non-study branch**\n"}, "x")
+    git(repo, "checkout", "-q", "master")
+    commit(repo, {"docs/increments/122-later.md": "**ice-out on master, later**\n"}, "later")
+    return where
+
+
+def test_research_notes_match_on_their_whole_text_and_print_the_answer_line(
+    studies: dict,
+) -> None:
+    lines = [line.strip() for line in section(run(studies, "ice-out"), "Research notes")]
+    assert lines == [
+        "1. docs/ideas/research/2026-11-11-snow-on-ice.md, 2026-11-11: "
+        "Snow lies on the ice until May; ice-out follows.",
+        "2. docs/ideas/research/2026-11-11-snow-on-ice/trials.txt, 2026-11-11: "
+        "trial 1: ice-out 12 June",
+        "3. docs/ideas/research/2026-11-10-lake-ice.md, 2026-11-10: "
+        "Answer. Mid-June, ice-out late.",
+    ]  # newest first, a note before its outputs; a .py is no note
+
+
+def test_unmerged_study_branches_print_changed_files_with_the_branch(studies: dict) -> None:
+    lines = [line.strip() for line in section(run(studies, "ice-out"), "Unmerged")]
+    assert sorted(line.split(" ", 1)[1] for line in lines) == sorted([
+        "docs/benchmarks/2026-12-17/ice-out/README.md on worktree-open, unmerged: "
+        "Verdict: ice-out PASS.",
+        "docs/ideas/research/2026-12-16-ice-out.md on worktree-open, unmerged: "
+        "Answer. Ice-out is late.",
+        "docs/ideas/research/2026-11-10-lake-ice.md on worktree-open, unmerged: "
+        "Answer. Mid-June, ice-out late.",
+        "docs/increments/120-ice-out.md on worktree-open, unmerged: Goal. Model ice-out.",
+    ])  # fmt: skip
+
+
+def test_a_merged_branch_and_unchanged_files_print_nothing(studies: dict) -> None:
+    repo = studies["repo"]
+    git(repo, "merge", "-q", "--no-edit", "worktree-open")
+    assert [line.strip() for line in section(run(studies, "ice-out"), "Unmerged")] == ["no match"]
+
+
+def test_the_cap_holds_for_the_new_sources(studies: dict) -> None:
+    lines = run(studies, "ice-out", limit=1)
+    assert section(lines, "Research notes")[-1].strip() == "+2 more: rerun with --limit 3"
+    assert section(lines, "Unmerged")[-1].strip() == "+3 more: rerun with --limit 4"

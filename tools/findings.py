@@ -10,7 +10,9 @@
 The ledger is data, `docs/findings.jsonl` or the path in `FINDINGS_LEDGER`, one
 JSON entry per fact; `--commit` names a commit of the repository holding the
 ledger, which may be private. A missing file is an empty ledger, and git
-history keeps what `replace` and `drop` remove.
+history keeps what `replace` and `drop` remove. With neither the variable nor
+the file, `search` and `list` read the ledger on `private/master` as
+`recall.py` does, and `add`, `replace` and `drop` refuse.
 `add` and `replace` need Ola's agreement to the wording: `--ola`, words found in
 this session's transcript as `brief.py --ola` finds them, or `--question <id>`, a
 question `questions.py` stored whose text holds the line and whose answer is
@@ -114,9 +116,27 @@ def _worded(args: argparse.Namespace, searches: Path) -> str:
     return quoted
 
 
-def command(args: argparse.Namespace, ledger: Path, searches: Path, now: datetime) -> list[str]:
-    """Run one command on `ledger` at time `now`; return the lines to print."""
-    entries = _load(ledger)
+def _fallen_back(args: argparse.Namespace, ledger: Path, repo: Path, ref: str) -> list[Any]:
+    """The entries of the ledger on `ref` in `repo`, for a read with no `ledger` file."""
+    import recall  # here, not at the top: it imports this module
+
+    if args.cmd not in ("search", "list"):
+        raise RefusedError(
+            f"{args.cmd} writes the ledger and {ledger} is missing: run it in "
+            f"a checkout of {ref}, or set FINDINGS_LEDGER to its ledger file"
+        )
+    try:
+        return recall.ledger_entries(repo, ref, None)
+    except (ValueError, subprocess.CalledProcessError) as error:
+        raise RefusedError(f"{ledger} is missing; {ref} has no readable ledger: {error}") from error
+
+
+def command(args: argparse.Namespace, ledger: Path, searches: Path, now: datetime,
+            fallback: tuple[Path, str] | None = None) -> list[str]:  # fmt: skip
+    """Run one command on `ledger` at time `now`, else on the ledger at `fallback`, a repository
+    and a ref; return the lines to print."""
+    entries = _fallen_back(args, ledger, *fallback) if fallback and not ledger.exists() \
+        else _load(ledger)  # fmt: skip
     if args.cmd in ("replace", "drop") and not 0 < args.n <= len(entries):
         raise RefusedError(f"the ledger has no entry {args.n}")
     if args.cmd == "add":
@@ -186,9 +206,12 @@ def searches_log() -> Path:
 
 def main(argv: list[str] | None = None) -> int:
     try:
+        import recall
+
         searches = searches_log()
-        ledger = Path(os.environ.get("FINDINGS_LEDGER", LEDGER))
-        lines = command(parser().parse_args(argv), ledger, searches, datetime.now(UTC))
+        variable = os.environ.get("FINDINGS_LEDGER")
+        lines = command(parser().parse_args(argv), Path(variable or LEDGER), searches,
+                        datetime.now(UTC), None if variable else (ROOT, recall.REF))  # fmt: skip
     except RefusedError as error:
         print(error, file=sys.stderr)
         return 1
