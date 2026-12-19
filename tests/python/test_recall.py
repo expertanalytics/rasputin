@@ -225,3 +225,85 @@ def test_a_word_in_the_context_counts_and_small_words_do_not(where: dict) -> Non
     run(where, "the", "shall")
     with pytest.raises(questions.RefusedError):
         ask(store, "Shall the sliver go?")
+
+
+# ---------------------------------------------------- research notes and study branches
+
+RESEARCH = {
+    "docs/ideas/research/2000-01-01-widget-fit.md":
+        "# Widget fit\n\n**Question.** When?\n\n**Answer.** Step 9, gizmo-fit late.\n",
+    "docs/ideas/research/2000-01-02-foo-on-bar.md":
+        "# Foo on bar\n\n**Foo lies on the bar** until step 5; gizmo-fit follows.\n",
+    "docs/ideas/research/2000-01-02-foo-on-bar/trials.txt": "trial 1: gizmo-fit 12 steps\n",
+    "docs/ideas/research/2000-01-02-foo-on-bar/trials.py": "# gizmo-fit script, not a note\n",
+}  # fmt: skip
+
+
+def commit(repo: Path, files: dict[str, str], message: str) -> None:
+    for path, text in files.items():
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text(text)
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", message)
+
+
+@pytest.fixture
+def studies(where: dict[str, Path]) -> dict[str, Path]:
+    """Research notes on `master`, and study branches: one with unmerged work, one merged,
+    one not named `worktree-*`."""
+    repo = where["repo"]
+    commit(repo, RESEARCH, "notes")
+    git(repo, "branch", "worktree-study-b")
+    git(repo, "checkout", "-q", "-b", "worktree-study-a")
+    commit(repo, {
+        "docs/ideas/research/2000-01-03-gizmo-fit.md": "# Fit\n\n**Answer.** Gizmo-fit is late.\n",
+        "docs/increments/900-gizmo-fit.md": "# 900\n\n**Goal.** Model gizmo-fit.\n",
+        "docs/benchmarks/2000-01-04/gizmo-fit/README.md": "# Run\n\n**Verdict: gizmo-fit PASS.**\n",
+        "docs/ideas/research/2000-01-01-widget-fit.md":  # edited on the branch
+            RESEARCH["docs/ideas/research/2000-01-01-widget-fit.md"] + "More gizmo-fit.\n",
+        "docs/elsewhere/gizmo-fit.md": "**gizmo-fit, not a searched folder**\n",
+    }, "study")  # fmt: skip
+    git(repo, "checkout", "-q", "-b", "study-c")
+    commit(repo, {"docs/increments/901-gizmo-fit.md": "**gizmo-fit on a non-study branch**\n"}, "x")
+    git(repo, "checkout", "-q", "master")
+    commit(repo, {"docs/increments/902-later.md": "**gizmo-fit on master, later**\n"}, "later")
+    return where
+
+
+def test_research_notes_match_on_their_whole_text_and_print_the_answer_line(
+    studies: dict,
+) -> None:
+    lines = [line.strip() for line in section(run(studies, "gizmo-fit"), "Research notes")]
+    assert lines == [
+        "1. docs/ideas/research/2000-01-02-foo-on-bar.md, 2000-01-02: "
+        "Foo lies on the bar until step 5; gizmo-fit follows.",
+        "2. docs/ideas/research/2000-01-02-foo-on-bar/trials.txt, 2000-01-02: "
+        "trial 1: gizmo-fit 12 steps",
+        "3. docs/ideas/research/2000-01-01-widget-fit.md, 2000-01-01: "
+        "Answer. Step 9, gizmo-fit late.",
+    ]  # newest first, a note before its outputs; a .py is no note
+
+
+def test_unmerged_study_branches_print_changed_files_with_the_branch(studies: dict) -> None:
+    lines = [line.strip() for line in section(run(studies, "gizmo-fit"), "Unmerged")]
+    assert sorted(line.split(" ", 1)[1] for line in lines) == sorted([
+        "docs/benchmarks/2000-01-04/gizmo-fit/README.md on worktree-study-a, unmerged: "
+        "Verdict: gizmo-fit PASS.",
+        "docs/ideas/research/2000-01-03-gizmo-fit.md on worktree-study-a, unmerged: "
+        "Answer. Gizmo-fit is late.",
+        "docs/ideas/research/2000-01-01-widget-fit.md on worktree-study-a, unmerged: "
+        "Answer. Step 9, gizmo-fit late.",
+        "docs/increments/900-gizmo-fit.md on worktree-study-a, unmerged: Goal. Model gizmo-fit.",
+    ])  # fmt: skip
+
+
+def test_a_merged_branch_and_unchanged_files_print_nothing(studies: dict) -> None:
+    repo = studies["repo"]
+    git(repo, "merge", "-q", "--no-edit", "worktree-study-a")
+    assert [line.strip() for line in section(run(studies, "gizmo-fit"), "Unmerged")] == ["no match"]
+
+
+def test_the_cap_holds_for_the_new_sources(studies: dict) -> None:
+    lines = run(studies, "gizmo-fit", limit=1)
+    assert section(lines, "Research notes")[-1].strip() == "+2 more: rerun with --limit 3"
+    assert section(lines, "Unmerged")[-1].strip() == "+3 more: rerun with --limit 4"
