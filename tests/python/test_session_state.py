@@ -982,3 +982,128 @@ def test_t7b_recap_degrades_to_one_line_on_a_malformed_manifest(harness_repo: Pa
     body = _detached_block(lines)
     assert len(body) == 1, body
     assert "could not" in body[0].lower() or "unavailable" in body[0].lower(), body
+
+
+# ---------------------------------------------------------------- human_turns
+#
+# Shapes copied from a real transcript: a turn sent over Remote Control is a
+# list of text blocks with origin.kind "human"; a skill's text is a list marked
+# isMeta; a task notification is a plain string with its own origin.kind.
+
+
+def _turns(tmp_path: Path, *entries: dict[str, object]) -> list[str]:
+    path = tmp_path / "abcdef12-session.jsonl"
+    path.write_text("".join(json.dumps(e) + "\n" for e in entries))
+    return [text for _, _, text in session_state.human_turns(path)]
+
+
+def _user(content: object, **extra: object) -> dict[str, object]:
+    entry: dict[str, object] = {"type": "user", "message": {"role": "user", "content": content}}
+    return {**entry, "timestamp": "2026-10-04T05:40:00.000Z", **extra}
+
+
+HUMAN = {"origin": {"kind": "human"}, "promptSource": "queued", "turnOrigin": "human"}
+
+
+def test_human_turns_reads_a_plain_string_turn(tmp_path: Path) -> None:
+    assert _turns(tmp_path, _user("Start  the\nrun", origin={"kind": "human"})) == ["Start the run"]
+
+
+def test_human_turns_reads_the_text_blocks_of_a_remote_control_turn(tmp_path: Path) -> None:
+    rc = _user(
+        [{"type": "text", "text": "Use the question"}, {"type": "text", "text": "tool"}], **HUMAN
+    )
+    assert _turns(tmp_path, rc) == ["Use the question tool"]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        _user([{"type": "tool_result", "tool_use_id": "t1", "content": "rc text"}]),
+        _user([{"type": "text", "text": "<system-reminder>\nrc text\n</system-reminder>"}]),
+        _user([{"type": "text", "text": "Base directory for this skill: rc text"}], isMeta=True),
+        _user("<system-reminder>rc text</system-reminder>", isMeta=True),
+        _user(
+            "<task-notification>\nrc text\n</task-notification>",
+            origin={"kind": "task-notification"},
+        ),
+        _user("Another Claude session sent a message: rc text", origin={"kind": "peer"}),
+        _user("rc text", origin={"kind": "peer"}),
+        {
+            "type": "queue-operation",
+            "reason": "absorbed_mid_turn",
+            "content": '<agent-message from="a1">rc text</agent-message>',
+        },
+        _user("This session is being continued: rc text", isCompactSummary=True),
+        {
+            "type": "queue-operation",
+            "reason": "absorbed_mid_turn",
+            "content": '<cross-session-message from="uds:s">rc text</cross-session-message>',
+        },
+        _user("<bash-stdout>rc text</bash-stdout><bash-stderr></bash-stderr>", **HUMAN),
+        _user("<bash-stderr>rc text</bash-stderr>", **HUMAN),
+        _user([{"type": "text", "text": "[Request interrupted by user]"}], **HUMAN),
+        _user([{"type": "text", "text": "[Request interrupted by user for tool use]"}], **HUMAN),
+        _user("The coordinator sent a message: rc text", **HUMAN),
+        _user("[SYSTEM NOTIFICATION - rc text]", **HUMAN),
+    ],
+    ids=[
+        "tool-result",
+        "reminder-block",
+        "skill-text",
+        "reminder-string",
+        "task-notification",
+        "agent-message",
+        "agent-origin",
+        "absorbed-agent-message",
+        "compact-summary",
+        "absorbed-cross-session-message",
+        "bash-stdout",
+        "bash-stderr",
+        "interrupt-note",
+        "interrupt-note-tool-use",
+        "coordinator-message",
+        "system-notification",
+    ],
+)
+def test_human_turns_skips_what_ola_did_not_type(tmp_path: Path, entry: dict[str, object]) -> None:
+    assert _turns(tmp_path, entry) == []
+
+
+def test_human_turns_keeps_a_bang_command_ola_typed(tmp_path: Path) -> None:
+    assert _turns(tmp_path, _user("<bash-input>git status</bash-input>", **HUMAN)) == [
+        "<bash-input>git status</bash-input>"
+    ]
+
+
+def test_human_turns_keeps_words_typed_after_an_interrupt(tmp_path: Path) -> None:
+    note = {"type": "text", "text": "[Request interrupted by user]"}
+    rc = _user([note, {"type": "text", "text": "sorry, continue"}], **HUMAN)
+    assert _turns(tmp_path, rc) == ["sorry, continue"]
+
+
+def test_own_words_leaves_out_a_pasted_block_and_keeps_the_words_around_it(
+    tmp_path: Path,
+) -> None:
+    pasted = (
+        'Look at this <pasted_content id="4bab">\nUse the tool\n</pasted_content id="4bab">'
+        " and fix it"
+    )
+    [text] = _turns(tmp_path, _user([{"type": "text", "text": pasted}], **HUMAN))
+    own = session_state.own_words(text)
+    assert "Look at this" in own and "and fix it" in own
+    assert "Use the tool" not in own and "this and" not in own
+    assert "Use" not in session_state.own_words('<pasted_content id="1">Use the tool')
+
+
+def test_own_words_keeps_the_words_between_two_pasted_blocks() -> None:
+    # The closing tag repeats the opening id, as in a real transcript.
+    two = (
+        '<pasted_content id="4bab">\nA\n</pasted_content id="4bab">\nmine\n'
+        '<pasted_content id="9f2c">\nB\n</pasted_content id="9f2c">\nalso mine'
+    )
+    own = session_state.own_words(two)
+    assert "mine" in own and "also mine" in own
+    assert "A" not in own and "B" not in own
+    # A closing tag with another id does not end the block.
+    assert "x" not in session_state.own_words('<pasted_content id="1">\n</pasted_content id="2"> x')

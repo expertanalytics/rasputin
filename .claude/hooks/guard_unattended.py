@@ -5,7 +5,8 @@ Spec: docs/increments/h3-unattended-u1.md §3.7. While Ola is at the keyboard
 this hook prints nothing, except a refusal when it crashes or the
 harness_mode module is missing. In unattended mode (on, or a flag that cannot be
 read) a question, a permission prompt or a configuration reload would wait for
-him and stall the run, so each is refused and queued instead.
+him and stall the run, so each is refused and queued instead; the main session's
+question is let through when Ola's latest typed turn asks for the question tool.
 
 Stop (docs/increments/h26-away-stop.md §2): only in mode on, and only when
 nothing is running, a main-session stop is refused once per turn and never
@@ -19,6 +20,7 @@ note that Ola is away and which branches are granted. Neither ever refuses.
 
 import hashlib
 import json
+import re
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -147,10 +149,42 @@ def record_prompt(event: dict, act: str, harness_mode) -> None:
     harness_mode.append_queue(harness_mode.state_dir(harness_mode.ROOT), entry, "prompts.jsonl")
 
 
+BOX = r"(?:q(?:uestions?)?[- ]?(?:tool|box)|AskUserQuestion)"
+LEAD = r"(?:please,?|ok,?|okay,?|yes,|now,?|now please|go ahead and|you can) "
+# The whole sentence is the request, after at most one lead-in.
+ASKED_FOR = re.compile(
+    rf"(?:{LEAD})?(?:use (?:the |a |your )?{BOX}"
+    rf"|ask me (?:with|in|through|via|using) (?:the |a |your )?(?:{BOX}|tool))",
+    re.IGNORECASE,
+)
+
+
+def asks_for_box(text: str) -> bool:
+    """Ola's last sentence, less ending ". ! ,", is exactly the request; any other words,
+    a "no" however said among them, are refused, and he retypes."""
+    sentences = [s for s in re.split(r"(?<=[.!?])\s+|\n", text) if s.strip()]
+    last = " ".join(sentences[-1].split()).rstrip(".!, ") if sentences else ""
+    return ASKED_FOR.fullmatch(last) is not None
+
+
+def ola_asked_for_box(event: dict) -> bool:
+    """The main session's question box, when Ola's latest typed turn asks for it."""
+    if event.get("tool_name") != "AskUserQuestion" or event.get("agent_id"):
+        return False
+    import session_state  # human_turns: his typed turns only, as tools/brief.py reads them
+
+    path = Path(event.get("transcript_path") or "")
+    turns = session_state.human_turns(path) if path.is_file() else []
+    return bool(turns) and asks_for_box(session_state.own_words(turns[-1][2]))
+
+
 def settle(event: dict) -> dict | None:
     """The output for a parsed event, or None to let it through."""
     sys.path.append(str(Path(__file__).resolve().parents[2] / "tools"))  # the stdlib wins (h16 G4)
     import harness_mode
+
+    if ola_asked_for_box(event):  # Ola, 2026-12-23: when he asks for the tool, it is allowed
+        return None
 
     if event.get("hook_event_name") == "Stop":
         return stop_output(event, harness_mode)

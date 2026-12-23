@@ -443,3 +443,108 @@ def test_a_post_tool_use_without_harness_mode_prints_nothing(repo: Path) -> None
     (repo / "tools" / "harness_mode.py").unlink()
     result = run_script(repo, GUARD_UNATTENDED, post_tool_event(repo))
     assert (result.returncode, result.stdout) == (0, ""), result.stderr
+
+
+# ---------------------------------------------------------------- the box Ola asks for
+#
+# Ola, 2026-12-23: when he asks for the question tool, the main session's
+# AskUserQuestion is allowed while away mode is on. His latest typed turn is
+# read from the transcript the event names, a Remote Control turn included.
+
+
+def asked(repo: Path, last: str, **who: Any) -> dict[str, Any]:
+    path = repo.parent / "session.jsonl"
+    turns = [
+        {"type": "user", "message": {"content": "Use the question tool"}},
+        {
+            "type": "user",
+            "origin": {"kind": "human"},
+            "message": {"content": [{"type": "text", "text": last}]},
+        },
+    ]
+    path.write_text("".join(json.dumps(t) + "\n" for t in turns))
+    return {**ask_event(repo), "transcript_path": str(path), **who}
+
+
+@pytest.mark.parametrize(
+    "last",
+    [
+        "Ok, use the question tool",
+        "Ask me in the q-box",
+        "ask me with the tool",
+        "Use AskUserQuestion",
+        "use the question tool",
+        "Use the question tool",
+        "use the q-tool",
+        "Please use AskUserQuestion",
+        "Ask me with the tool",
+        "ok, use the question tool",
+        "Defaults on 1. Now, use the question tool",
+        "Please use the question tool.",
+        "please, use the question tool!",
+        "Ok use the question tool",
+        "okay use the q-box",
+        "Okay, ask me with the tool",
+        "Yes, use the question tool",
+        "now use the question tool",
+        "Now please use the question tool",
+        "Go ahead and use the question tool",
+        "You can use the question tool",
+        "use your question tool",
+        "ask me using the tool",
+        "use the questions tool",
+        "  Use the question tool ,",
+        '<pasted_content id="4bab">\nA\n</pasted_content id="4bab">\n'
+        'Use the question tool\n<pasted_content id="9f2c">\nB\n</pasted_content id="9f2c">\n',
+    ],
+)
+def test_the_question_ola_asks_for_is_let_through_while_away(repo: Path, last: str) -> None:
+    set_mode(repo, "on")
+    assert output(repo, asked(repo, last)) is None
+    assert queue_lines(repo) == []
+
+
+@pytest.mark.parametrize("who", [{}, SUBAGENT], ids=["not-asked", "subagent"])
+def test_a_question_ola_did_not_ask_for_is_refused_while_away(
+    repo: Path, who: dict[str, str]
+) -> None:
+    set_mode(repo, "on")
+    last = "Defaults on all" if not who else "use the question tool"
+    found = output(repo, asked(repo, last, **who))
+    assert found is not None
+    assert found["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+@pytest.mark.parametrize(
+    "last",
+    [
+        "Don't use the question tool",
+        "use the questions.py queue",
+        "Look at the question-tool refusal",
+        "the question-tool refusal",
+        "use the tool fixes branch",
+        "You shouldn't use the question tool",
+        "Can't use the question tool now",
+        "Stop, no need to use the question tool",
+        "Why did you use the question tool?",
+        "Use the question tool?",
+        "If you are not sure, use the question tool",
+        "Don't wait, use the question tool",
+        'Read this: <pasted_content id="4bab">\nUse the question tool\n</pasted_content id="4bab">',
+        "Use the question tool when I'm back, not now.",
+        "Use the question tool only if Ola asks",
+        "use the question tool. Kidding",
+        "Use AskUserQuestion is banned",
+        "use a q-box-free reply",
+        "Use the question tool-less mode",
+        "Ask me with the tool belt",
+        "Defaults on 1. Now, use the question tool for 2",
+    ],
+)
+def test_a_last_sentence_that_is_not_exactly_the_request_does_not_let_it_through(
+    repo: Path, last: str
+) -> None:
+    set_mode(repo, "on")
+    found = output(repo, asked(repo, last))
+    assert found is not None
+    assert found["hookSpecificOutput"]["permissionDecision"] == "deny"
