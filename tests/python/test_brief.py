@@ -739,6 +739,15 @@ def test_7_a_quotation_in_an_absorbed_queued_prompt_is_found(repo: Path, home: P
     assert '"yes to stage 1" (2026-10-04T06:00:00.000Z)' in output
 
 
+def test_7_a_quotation_from_a_remote_control_turn_is_found(repo: Path, home: Path) -> None:
+    rc = human("", "2026-10-04T06:30:00.000Z")
+    rc["message"]["content"] = [{"type": "text", "text": "Yes, start the tool fixes"}]
+    rc["origin"] = {"kind": "human"}
+    with_turns(repo, home, human("Start.", STAMP), rc)
+    output = ok(repo, home, *args_for("tester", repo), "--ola", "start the tool fixes")
+    assert '"start the tool fixes" (2026-10-04T06:30:00.000Z)' in output
+
+
 def test_7_words_said_twice_are_quoted_with_the_later_time(repo: Path, home: Path) -> None:
     earlier, later = "2026-10-03T21:00:00.000Z", "2026-10-04T07:30:00.000Z"
     with_turns(

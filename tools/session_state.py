@@ -16,10 +16,8 @@ predecessor session transcript under ~/.claude/projects/, including prompts the
 user queued and the harness absorbed mid-turn -- which is where a lost
 instruction hides, because such a prompt never appears as a normal user turn.
 
-Known gap: only user entries whose content is a plain string are captured, so a
-prompt carrying an attachment or image arrives as a list and is dropped. No turn
-in this project is currently lost that way, but the failure is silent, which is
-the worst mode for a tool whose job is to surface a dropped turn.
+A user entry whose content is a list (a Remote Control turn, or one carrying an
+image) is read from its text blocks; an image alone is still dropped, silently.
 
 Partly tested: tests/python/test_session_state.py covers the recap functions
 only. The transcript and current-task readers are still untested, and every
@@ -64,7 +62,18 @@ SKIP = (
     "<command-name>",
     "Caveat:",
     "Another Claude session sent a message:",
+    "<agent-message",
 )
+
+
+def _typed_blocks(content: object) -> str | None:
+    """A list turn's text blocks, as a Remote Control turn arrives; None when it holds
+    a tool result or no text block, and system reminders left out."""
+    blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+    if any(b.get("type") == "tool_result" for b in blocks):
+        return None
+    texts = [str(b.get("text", "")) for b in blocks if b.get("type") == "text"]
+    return " ".join(t for t in texts if not t.lstrip().startswith("<system-reminder>")) or None
 
 
 def human_turns(path: Path) -> list[tuple[str, str, str]]:
@@ -79,7 +88,10 @@ def human_turns(path: Path) -> list[tuple[str, str, str]]:
         prefix = ""
         if kind == "user":
             content = entry.get("message", {}).get("content")
-            text = content if isinstance(content, str) else None
+            text = content if isinstance(content, str) else _typed_blocks(content)
+            meta = entry.get("isMeta") or entry.get("isCompactSummary")
+            if meta or (entry.get("origin") or {}).get("kind", "human") != "human":
+                continue  # not typed: a reminder, skill text, summary, notification or agent
         elif kind == "queue-operation" and entry.get("reason") == "absorbed_mid_turn":
             text = entry.get("content")
             prefix = "[queued, absorbed mid-turn] "
