@@ -1044,6 +1044,8 @@ def test_human_turns_reads_the_text_blocks_of_a_remote_control_turn(tmp_path: Pa
         _user("<bash-stderr>rc text</bash-stderr>", **HUMAN),
         _user([{"type": "text", "text": "[Request interrupted by user]"}], **HUMAN),
         _user([{"type": "text", "text": "[Request interrupted by user for tool use]"}], **HUMAN),
+        _user("The coordinator sent a message: rc text", **HUMAN),
+        _user("[SYSTEM NOTIFICATION - rc text]", **HUMAN),
     ],
     ids=[
         "tool-result",
@@ -1060,6 +1062,8 @@ def test_human_turns_reads_the_text_blocks_of_a_remote_control_turn(tmp_path: Pa
         "bash-stderr",
         "interrupt-note",
         "interrupt-note-tool-use",
+        "coordinator-message",
+        "system-notification",
     ],
 )
 def test_human_turns_skips_what_ola_did_not_type(tmp_path: Path, entry: dict[str, object]) -> None:
@@ -1076,3 +1080,14 @@ def test_human_turns_keeps_words_typed_after_an_interrupt(tmp_path: Path) -> Non
     note = {"type": "text", "text": "[Request interrupted by user]"}
     rc = _user([note, {"type": "text", "text": "sorry, continue"}], **HUMAN)
     assert _turns(tmp_path, rc) == ["sorry, continue"]
+
+
+def test_own_words_leaves_out_a_pasted_block_and_keeps_the_words_around_it(
+    tmp_path: Path,
+) -> None:
+    pasted = 'Look at this <pasted_content id="4bab">\nUse the tool\n</pasted_content> and fix it'
+    [text] = _turns(tmp_path, _user([{"type": "text", "text": pasted}], **HUMAN))
+    own = session_state.own_words(text)
+    assert "Look at this" in own and "and fix it" in own
+    assert "Use the tool" not in own and "this and" not in own
+    assert "Use" not in session_state.own_words('<pasted_content id="1">Use the tool')

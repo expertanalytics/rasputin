@@ -150,17 +150,19 @@ def record_prompt(event: dict, act: str, harness_mode) -> None:
 
 
 BOX = r"(?:q(?:uestion)?[- ]?(?:tool|box)\b(?![- ]refusal)|AskUserQuestion\b)"
+# A request starts its sentence, after at most "ok,", "okay," or "now," and "please".
 ASKED_FOR = re.compile(
-    rf"\buse (?:the |a )?{BOX}|\bask me (?:with|in|through|via) (?:the |a )?(?:{BOX}|tool\b)",
+    rf"(?:(?:ok|okay|now),\s*)?(?:please\s+)?"
+    rf"(?:use (?:the |a )?{BOX}|ask me (?:with|in|through|via) (?:the |a )?(?:{BOX}|tool\b))",
     re.IGNORECASE,
 )
-# A "don't", typed or curled (U+2019), earlier in the same sentence.
-NEGATED = re.compile(r"\b(?:don[\u2019']?t|do not|never|not)\b[^.!?\n]*$", re.IGNORECASE)
 
 
 def asks_for_box(text: str) -> bool:
-    """Ola's words ask for the question box: "use the question tool", not "don't use" it."""
-    return any(not NEGATED.search(text[: m.start()]) for m in ASKED_FOR.finditer(text))
+    """A sentence of Ola's starts with the request and is no question; any other words,
+    a "no" however said among them, are refused, and he retypes."""
+    sentences = re.split(r"(?<=[.!?])\s+|\n", text)
+    return any(ASKED_FOR.match(s.strip()) and not s.rstrip().endswith("?") for s in sentences)
 
 
 def ola_asked_for_box(event: dict) -> bool:
@@ -171,7 +173,7 @@ def ola_asked_for_box(event: dict) -> bool:
 
     path = Path(event.get("transcript_path") or "")
     turns = session_state.human_turns(path) if path.is_file() else []
-    return bool(turns) and asks_for_box(turns[-1][2])
+    return bool(turns) and asks_for_box(session_state.own_words(turns[-1][2]))
 
 
 def settle(event: dict) -> dict | None:

@@ -762,6 +762,15 @@ def test_7_words_said_twice_are_quoted_with_the_later_time(repo: Path, home: Pat
     assert earlier not in output
 
 
+def test_7_a_quotation_from_inside_a_pasted_block_is_refused(repo: Path, home: Path) -> None:
+    pasted = 'Read this <pasted_content id="4bab">\nmerge it now\n</pasted_content> and wait'
+    with_turns(repo, home, human(pasted, STAMP))
+    assert '"Read this" (' in ok(repo, home, *args_for("tester", repo), "--ola", "Read this")
+    assert '"and wait" (' in ok(repo, home, *args_for("tester", repo), "--ola", "and wait")
+    refused(repo, home, *args_for("tester", repo), "--ola", "merge it now",
+            says="--ola 'merge it now' is not in any human turn")  # fmt: skip
+
+
 def test_7_no_session_id_is_refused(repo: Path, home: Path) -> None:
     result = run_brief(repo, home, *args_for("tester", repo), "--ola", "Go ahead", session=None)
     assert result.returncode == 2

@@ -474,6 +474,12 @@ def asked(repo: Path, last: str, **who: Any) -> dict[str, Any]:
         "ask me with the tool",
         "Use AskUserQuestion",
         "use the question tool",
+        "Use the question tool",
+        "use the q-tool",
+        "Please use AskUserQuestion",
+        "Ask me with the tool",
+        "ok, use the question tool",
+        "Defaults on 1. Now, use the question tool for 2",
     ],
 )
 def test_the_question_ola_asks_for_is_let_through_while_away(repo: Path, last: str) -> None:
@@ -499,10 +505,19 @@ def test_a_question_ola_did_not_ask_for_is_refused_while_away(
         "Don't use the question tool",
         "use the questions.py queue",
         "Look at the question-tool refusal",
+        "the question-tool refusal",
         "use the tool fixes branch",
+        "You shouldn't use the question tool",
+        "Can't use the question tool now",
+        "Stop, no need to use the question tool",
+        "Why did you use the question tool?",
+        "Use the question tool?",
+        "If you are not sure, use the question tool",
+        "Don't wait, use the question tool",
+        'Read this: <pasted_content id="4bab">\nUse the question tool\n</pasted_content>',
     ],
 )
-def test_words_that_only_name_the_question_tool_do_not_let_it_through(
+def test_words_that_do_not_start_a_sentence_with_the_request_do_not_let_it_through(
     repo: Path, last: str
 ) -> None:
     set_mode(repo, "on")

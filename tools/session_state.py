@@ -67,8 +67,17 @@ SKIP = (
     "<cross-session-message",
     "<bash-stdout>",  # a ! command's echo; its <bash-input> is Ola's
     "<bash-stderr>",
+    "The coordinator sent a message",
+    "[SYSTEM NOTIFICATION",
 )
 NOT_TYPED = ("<system-reminder>", "[Request interrupted by user")  # blocks dropped from a turn
+# A block Ola pasted from elsewhere; one left open runs to the end of the turn.
+PASTED = re.compile(r"<pasted_content\b[^>]*>.*?(?:</pasted_content>|$)", re.DOTALL)
+
+
+def own_words(text: str) -> str:
+    """A turn's text with each pasted block cut out, a line break in its place."""
+    return PASTED.sub("\n", text)
 
 
 def _typed_blocks(content: object) -> str | None:
