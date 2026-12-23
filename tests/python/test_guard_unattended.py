@@ -443,3 +443,42 @@ def test_a_post_tool_use_without_harness_mode_prints_nothing(repo: Path) -> None
     (repo / "tools" / "harness_mode.py").unlink()
     result = run_script(repo, GUARD_UNATTENDED, post_tool_event(repo))
     assert (result.returncode, result.stdout) == (0, ""), result.stderr
+
+
+# ---------------------------------------------------------------- the box Ola asks for
+#
+# Ola, 2026-12-23: when he asks for the question tool, the main session's
+# AskUserQuestion is allowed while away mode is on. His latest typed turn is
+# read from the transcript the event names, a Remote Control turn included.
+
+
+def asked(repo: Path, last: str, **who: Any) -> dict[str, Any]:
+    path = repo.parent / "session.jsonl"
+    turns = [
+        {"type": "user", "message": {"content": "Use the question tool"}},
+        {
+            "type": "user",
+            "origin": {"kind": "human"},
+            "message": {"content": [{"type": "text", "text": last}]},
+        },
+    ]
+    path.write_text("".join(json.dumps(t) + "\n" for t in turns))
+    return {**ask_event(repo), "transcript_path": str(path), **who}
+
+
+@pytest.mark.parametrize("last", ["Ok, use the question tool", "Ask me in the q-box"])
+def test_the_question_ola_asks_for_is_let_through_while_away(repo: Path, last: str) -> None:
+    set_mode(repo, "on")
+    assert output(repo, asked(repo, last)) is None
+    assert queue_lines(repo) == []
+
+
+@pytest.mark.parametrize("who", [{}, SUBAGENT], ids=["not-asked", "subagent"])
+def test_a_question_ola_did_not_ask_for_is_refused_while_away(
+    repo: Path, who: dict[str, str]
+) -> None:
+    set_mode(repo, "on")
+    last = "Defaults on all" if not who else "use the question tool"
+    found = output(repo, asked(repo, last, **who))
+    assert found is not None
+    assert found["hookSpecificOutput"]["permissionDecision"] == "deny"
