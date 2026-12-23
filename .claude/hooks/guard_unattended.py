@@ -149,20 +149,22 @@ def record_prompt(event: dict, act: str, harness_mode) -> None:
     harness_mode.append_queue(harness_mode.state_dir(harness_mode.ROOT), entry, "prompts.jsonl")
 
 
-BOX = r"(?:q(?:uestion)?[- ]?(?:tool|box)\b(?![- ]refusal)|AskUserQuestion\b)"
-# A request starts its sentence, after at most "ok,", "okay," or "now," and "please".
+BOX = r"(?:q(?:uestions?)?[- ]?(?:tool|box)|AskUserQuestion)"
+LEAD = r"(?:please,?|ok,?|okay,?|yes,|now,?|now please|go ahead and|you can) "
+# The whole sentence is the request, after at most one lead-in.
 ASKED_FOR = re.compile(
-    rf"(?:(?:ok|okay|now),\s*)?(?:please\s+)?"
-    rf"(?:use (?:the |a )?{BOX}|ask me (?:with|in|through|via) (?:the |a )?(?:{BOX}|tool\b))",
+    rf"(?:{LEAD})?(?:use (?:the |a |your )?{BOX}"
+    rf"|ask me (?:with|in|through|via|using) (?:the |a |your )?(?:{BOX}|tool))",
     re.IGNORECASE,
 )
 
 
 def asks_for_box(text: str) -> bool:
-    """A sentence of Ola's starts with the request and is no question; any other words,
+    """Ola's last sentence, less ending ". ! ,", is exactly the request; any other words,
     a "no" however said among them, are refused, and he retypes."""
-    sentences = re.split(r"(?<=[.!?])\s+|\n", text)
-    return any(ASKED_FOR.match(s.strip()) and not s.rstrip().endswith("?") for s in sentences)
+    sentences = [s for s in re.split(r"(?<=[.!?])\s+|\n", text) if s.strip()]
+    last = " ".join(sentences[-1].split()).rstrip(".!, ") if sentences else ""
+    return ASKED_FOR.fullmatch(last) is not None
 
 
 def ola_asked_for_box(event: dict) -> bool:

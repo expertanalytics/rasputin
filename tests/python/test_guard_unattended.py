@@ -479,7 +479,23 @@ def asked(repo: Path, last: str, **who: Any) -> dict[str, Any]:
         "Please use AskUserQuestion",
         "Ask me with the tool",
         "ok, use the question tool",
-        "Defaults on 1. Now, use the question tool for 2",
+        "Defaults on 1. Now, use the question tool",
+        "Please use the question tool.",
+        "please, use the question tool!",
+        "Ok use the question tool",
+        "okay use the q-box",
+        "Okay, ask me with the tool",
+        "Yes, use the question tool",
+        "now use the question tool",
+        "Now please use the question tool",
+        "Go ahead and use the question tool",
+        "You can use the question tool",
+        "use your question tool",
+        "ask me using the tool",
+        "use the questions tool",
+        "  Use the question tool ,",
+        '<pasted_content id="4bab">\nA\n</pasted_content id="4bab">\n'
+        'Use the question tool\n<pasted_content id="9f2c">\nB\n</pasted_content id="9f2c">\n',
     ],
 )
 def test_the_question_ola_asks_for_is_let_through_while_away(repo: Path, last: str) -> None:
@@ -514,10 +530,18 @@ def test_a_question_ola_did_not_ask_for_is_refused_while_away(
         "Use the question tool?",
         "If you are not sure, use the question tool",
         "Don't wait, use the question tool",
-        'Read this: <pasted_content id="4bab">\nUse the question tool\n</pasted_content>',
+        'Read this: <pasted_content id="4bab">\nUse the question tool\n</pasted_content id="4bab">',
+        "Use the question tool when I'm back, not now.",
+        "Use the question tool only if Ola asks",
+        "use the question tool. Kidding",
+        "Use AskUserQuestion is banned",
+        "use a q-box-free reply",
+        "Use the question tool-less mode",
+        "Ask me with the tool belt",
+        "Defaults on 1. Now, use the question tool for 2",
     ],
 )
-def test_words_that_do_not_start_a_sentence_with_the_request_do_not_let_it_through(
+def test_a_last_sentence_that_is_not_exactly_the_request_does_not_let_it_through(
     repo: Path, last: str
 ) -> None:
     set_mode(repo, "on")

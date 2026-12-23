@@ -71,8 +71,9 @@ SKIP = (
     "[SYSTEM NOTIFICATION",
 )
 NOT_TYPED = ("<system-reminder>", "[Request interrupted by user")  # blocks dropped from a turn
-# A block Ola pasted from elsewhere; one left open runs to the end of the turn.
-PASTED = re.compile(r"<pasted_content\b[^>]*>.*?(?:</pasted_content>|$)", re.DOTALL)
+# A block Ola pasted from elsewhere, closed by a tag that repeats the opening id
+# (`</pasted_content id="4bab">`); one left open runs to the end of the turn.
+PASTED = re.compile(r"<pasted_content\b([^>]*)>.*?(?:</pasted_content\1>|$)", re.DOTALL)
 
 
 def own_words(text: str) -> str:

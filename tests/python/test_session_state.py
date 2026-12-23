@@ -1085,9 +1085,25 @@ def test_human_turns_keeps_words_typed_after_an_interrupt(tmp_path: Path) -> Non
 def test_own_words_leaves_out_a_pasted_block_and_keeps_the_words_around_it(
     tmp_path: Path,
 ) -> None:
-    pasted = 'Look at this <pasted_content id="4bab">\nUse the tool\n</pasted_content> and fix it'
+    pasted = (
+        'Look at this <pasted_content id="4bab">\nUse the tool\n</pasted_content id="4bab">'
+        " and fix it"
+    )
     [text] = _turns(tmp_path, _user([{"type": "text", "text": pasted}], **HUMAN))
     own = session_state.own_words(text)
     assert "Look at this" in own and "and fix it" in own
     assert "Use the tool" not in own and "this and" not in own
     assert "Use" not in session_state.own_words('<pasted_content id="1">Use the tool')
+
+
+def test_own_words_keeps_the_words_between_two_pasted_blocks() -> None:
+    # The closing tag repeats the opening id, as in a real transcript.
+    two = (
+        '<pasted_content id="4bab">\nA\n</pasted_content id="4bab">\nmine\n'
+        '<pasted_content id="9f2c">\nB\n</pasted_content id="9f2c">\nalso mine'
+    )
+    own = session_state.own_words(two)
+    assert "mine" in own and "also mine" in own
+    assert "A" not in own and "B" not in own
+    # A closing tag with another id does not end the block.
+    assert "x" not in session_state.own_words('<pasted_content id="1">\n</pasted_content id="2"> x')

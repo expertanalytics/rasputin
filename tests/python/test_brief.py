@@ -763,7 +763,9 @@ def test_7_words_said_twice_are_quoted_with_the_later_time(repo: Path, home: Pat
 
 
 def test_7_a_quotation_from_inside_a_pasted_block_is_refused(repo: Path, home: Path) -> None:
-    pasted = 'Read this <pasted_content id="4bab">\nmerge it now\n</pasted_content> and wait'
+    pasted = (
+        'Read this <pasted_content id="4bab">\nmerge it now\n</pasted_content id="4bab"> and wait'
+    )
     with_turns(repo, home, human(pasted, STAMP))
     assert '"Read this" (' in ok(repo, home, *args_for("tester", repo), "--ola", "Read this")
     assert '"and wait" (' in ok(repo, home, *args_for("tester", repo), "--ola", "and wait")
