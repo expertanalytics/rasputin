@@ -1035,6 +1035,15 @@ def test_human_turns_reads_the_text_blocks_of_a_remote_control_turn(tmp_path: Pa
             "content": '<agent-message from="a1">rc text</agent-message>',
         },
         _user("This session is being continued: rc text", isCompactSummary=True),
+        {
+            "type": "queue-operation",
+            "reason": "absorbed_mid_turn",
+            "content": '<cross-session-message from="uds:s">rc text</cross-session-message>',
+        },
+        _user("<bash-stdout>rc text</bash-stdout><bash-stderr></bash-stderr>", **HUMAN),
+        _user("<bash-stderr>rc text</bash-stderr>", **HUMAN),
+        _user([{"type": "text", "text": "[Request interrupted by user]"}], **HUMAN),
+        _user([{"type": "text", "text": "[Request interrupted by user for tool use]"}], **HUMAN),
     ],
     ids=[
         "tool-result",
@@ -1046,7 +1055,24 @@ def test_human_turns_reads_the_text_blocks_of_a_remote_control_turn(tmp_path: Pa
         "agent-origin",
         "absorbed-agent-message",
         "compact-summary",
+        "absorbed-cross-session-message",
+        "bash-stdout",
+        "bash-stderr",
+        "interrupt-note",
+        "interrupt-note-tool-use",
     ],
 )
 def test_human_turns_skips_what_ola_did_not_type(tmp_path: Path, entry: dict[str, object]) -> None:
     assert _turns(tmp_path, entry) == []
+
+
+def test_human_turns_keeps_a_bang_command_ola_typed(tmp_path: Path) -> None:
+    assert _turns(tmp_path, _user("<bash-input>git status</bash-input>", **HUMAN)) == [
+        "<bash-input>git status</bash-input>"
+    ]
+
+
+def test_human_turns_keeps_words_typed_after_an_interrupt(tmp_path: Path) -> None:
+    note = {"type": "text", "text": "[Request interrupted by user]"}
+    rc = _user([note, {"type": "text", "text": "sorry, continue"}], **HUMAN)
+    assert _turns(tmp_path, rc) == ["sorry, continue"]

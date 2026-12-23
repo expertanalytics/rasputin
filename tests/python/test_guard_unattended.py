@@ -466,7 +466,16 @@ def asked(repo: Path, last: str, **who: Any) -> dict[str, Any]:
     return {**ask_event(repo), "transcript_path": str(path), **who}
 
 
-@pytest.mark.parametrize("last", ["Ok, use the question tool", "Ask me in the q-box"])
+@pytest.mark.parametrize(
+    "last",
+    [
+        "Ok, use the question tool",
+        "Ask me in the q-box",
+        "ask me with the tool",
+        "Use AskUserQuestion",
+        "use the question tool",
+    ],
+)
 def test_the_question_ola_asks_for_is_let_through_while_away(repo: Path, last: str) -> None:
     set_mode(repo, "on")
     assert output(repo, asked(repo, last)) is None
@@ -480,5 +489,23 @@ def test_a_question_ola_did_not_ask_for_is_refused_while_away(
     set_mode(repo, "on")
     last = "Defaults on all" if not who else "use the question tool"
     found = output(repo, asked(repo, last, **who))
+    assert found is not None
+    assert found["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+@pytest.mark.parametrize(
+    "last",
+    [
+        "Don't use the question tool",
+        "use the questions.py queue",
+        "Look at the question-tool refusal",
+        "use the tool fixes branch",
+    ],
+)
+def test_words_that_only_name_the_question_tool_do_not_let_it_through(
+    repo: Path, last: str
+) -> None:
+    set_mode(repo, "on")
+    found = output(repo, asked(repo, last))
     assert found is not None
     assert found["hookSpecificOutput"]["permissionDecision"] == "deny"

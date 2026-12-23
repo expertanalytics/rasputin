@@ -149,7 +149,18 @@ def record_prompt(event: dict, act: str, harness_mode) -> None:
     harness_mode.append_queue(harness_mode.state_dir(harness_mode.ROOT), entry, "prompts.jsonl")
 
 
-ASKED_FOR = re.compile(r"\bq(uestion)?[- ]?(tool|box)\b|\buse the question", re.IGNORECASE)
+BOX = r"(?:q(?:uestion)?[- ]?(?:tool|box)\b(?![- ]refusal)|AskUserQuestion\b)"
+ASKED_FOR = re.compile(
+    rf"\buse (?:the |a )?{BOX}|\bask me (?:with|in|through|via) (?:the |a )?(?:{BOX}|tool\b)",
+    re.IGNORECASE,
+)
+# A "don't", typed or curled (U+2019), earlier in the same sentence.
+NEGATED = re.compile(r"\b(?:don[\u2019']?t|do not|never|not)\b[^.!?\n]*$", re.IGNORECASE)
+
+
+def asks_for_box(text: str) -> bool:
+    """Ola's words ask for the question box: "use the question tool", not "don't use" it."""
+    return any(not NEGATED.search(text[: m.start()]) for m in ASKED_FOR.finditer(text))
 
 
 def ola_asked_for_box(event: dict) -> bool:
@@ -160,7 +171,7 @@ def ola_asked_for_box(event: dict) -> bool:
 
     path = Path(event.get("transcript_path") or "")
     turns = session_state.human_turns(path) if path.is_file() else []
-    return bool(turns) and ASKED_FOR.search(turns[-1][2]) is not None
+    return bool(turns) and asks_for_box(turns[-1][2])
 
 
 def settle(event: dict) -> dict | None:
